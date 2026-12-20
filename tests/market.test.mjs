@@ -1,0 +1,132 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { priceSnapshot, quote } from '../web/market.js'
+
+const now = Date.parse('2026-12-19T13:00Z')
+const gpu = {
+  id: '57347ca924597744596b4e71',
+  width: 2,
+  height: 1,
+  types: ['barter'],
+  lastLowPrice: 500000,
+  avg24hPrice: 576846,
+  lastScan: '2026-12-19T12:38:04Z',
+  sellToTrader: [
+    { trader: 'A', priceRUB: 77220, price: 77220, currency: 'RUB' },
+    { trader: 'B', priceRUB: 100980, price: 840, currency: 'USD' },
+  ],
+}
+const market = (item) => priceSnapshot({ items: { [item.id]: item } }).prices[item.id]
+
+test('估价比较折算卢布的回收价，按单件占格显示跳蚤与商人价值', () => {
+  const result = quote(gpu, market(gpu), now)
+  assert.equal(result.low, 500000)
+  assert.equal(result.average, 576846)
+  assert.equal(result.stale, false)
+  assert.deepEqual(result.trader, { id: 'B', rub: 100980, amount: 840, currency: 'USD' })
+  assert.equal(result.traderSlot, 50490)
+  assert.equal(result.perSlot, 250000)
+})
+
+test('禁售、无价和过期三种情况分开；过期的报价保留供核对，每格只用商人价', () => {
+  const read = (options) => quote(gpu, market({ ...gpu, ...options }), now)
+  const blocked = read({ types: ['noFlea'] })
+  assert.equal(blocked.blocked, true)
+  assert.equal(blocked.low, null)
+  assert.equal(blocked.average, null)
+  assert.equal(blocked.perSlot, 50490)
+  const missing = read({ lastLowPrice: null, avg24hPrice: 0, sellToTrader: [] })
+  assert.equal(missing.blocked, false)
+  assert.equal(missing.perSlot, null)
+  assert.equal(missing.traderSlot, null)
+  assert.equal(missing.stale, false)
+  const old = read({ lastScan: '2026-12-18T13:00Z' })
+  assert.equal(old.low, 500000)
+  assert.equal(old.stale, true)
+  assert.equal(old.perSlot, 50490)
+  assert.equal(read({ lastScan: null, sellToTrader: [] }).perSlot, null)
+  assert.equal(read({ lastLowPrice: null }).perSlot, 288423)
+  assert.equal(quote(gpu, undefined, now).perSlot, null)
+  assert.equal(quote({ width: 0, height: 2 }, market(gpu), now).perSlot, null)
+})
+
+test('本地 PvE 数据包包含全量中英文物品、交易商和带时间的报价', async () => {
+  const load = async (file) => (await import('../web/' + file + '.json', { with: { type: 'json' } })).default
+  const { items, traders } = await load('reference')
+  const { prices, asOf } = await load('prices')
+  assert.ok(Object.keys(items).length > 5000)
+  assert.ok(asOf > Date.UTC(2025, 1, 1))
+  assert.equal(items[gpu.id].abbr, 'GPU')
+  assert.equal(items[gpu.id].short, '显卡')
+  for (const [id, item] of Object.entries(items)) {
+    assert.ok(item.name && item.en && item.width && item.height && item.group, id)
+    const price = prices[id]
+    assert.ok(price)
+    if (price.trader) assert.ok(traders[price.trader.id])
+    if (price.blocked) assert.ok(!price.low && !price.average)
+    if (price.scan) assert.ok(price.scan <= asOf)
+  }
+})
+
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+test('只在手动更新时访问固定的 PvE 地址，断网或重启后仍有上次的有效价格', async (t) => {
+  const { priceFeed } = await import('../price-feed.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'tarkov-prices-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bundle = join(dir, 'prices.json')
+  const cache = join(dir, '.local', 'prices.json')
+  const snapshot = (item) => priceSnapshot({ items: { [item.id]: item } })
+  const latest = { ...gpu, lastLowPrice: 425000, lastScan: '2026-12-19T13:10:04Z' }
+  writeFileSync(bundle, JSON.stringify(snapshot(gpu)))
+  writeFileSync(join(dir, 'bad.json'), '{')
+  const calls = []
+  const feed = priceFeed({
+    bundle,
+    cache,
+    request: async (url, options) => {
+      calls.push([url, options.body])
+      return Response.json({ data: { items: { [gpu.id]: latest } } })
+    },
+  })
+  assert.deepEqual(feed.current(), snapshot(gpu))
+  assert.deepEqual(calls, [])
+  const [updated] = await Promise.all([feed.update(), feed.update()])
+  assert.deepEqual(updated, snapshot(latest))
+  assert.deepEqual(calls, [['https://json.tarkov.dev/pve/items', undefined]])
+  const offline = priceFeed({ bundle, cache, request: () => Promise.reject(Error('offline')) })
+  await assert.rejects(offline.update())
+  assert.deepEqual(offline.current(), snapshot(latest))
+  assert.deepEqual(priceFeed({ bundle, cache: join(dir, 'bad.json') }).current(), snapshot(gpu))
+})
+
+test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地值', async (t) => {
+  const { priceFeed } = await import('../price-feed.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'tarkov-old-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bundle = join(dir, 'prices.json'),
+    cache = join(dir, 'cache.json')
+  const original = priceSnapshot({ items: { [gpu.id]: gpu } })
+  writeFileSync(bundle, JSON.stringify(original))
+  for (const changes of [{ lastScan: '2025-01-01' }, { id: 'other' }, { types: null }]) {
+    const item = { ...gpu, lastScan: '2026-12-19T13:10Z', ...changes }
+    const feed = priceFeed({
+      bundle,
+      cache,
+      request: async () => Response.json({ data: { items: { [item.id]: item } } }),
+    })
+    await assert.rejects(feed.update())
+    assert.deepEqual(feed.current(), original)
+  }
+})
+
+test('每格金额和估价依据一致，跳蚤价缺失、过期或低于回收价时注明实际来源', () => {
+  const basis = (opts) => quote(gpu, market({ ...gpu, ...opts }), now).basis
+  assert.equal(basis({}), '跳蚤低价')
+  assert.equal(basis({ lastLowPrice: null }), '24 小时均价')
+  assert.equal(basis({ lastLowPrice: 30000 }), '商人回收')
+  assert.equal(basis({ lastScan: null }), '商人回收')
+  assert.equal(basis({ sellToTrader: [], types: ['noFlea'] }), null)
+})
