@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { monitor, parseSession, screenshot } from '../server.mjs'
+import { monitor, parseSession, screenshot, SERVER_VERSION, portConflictAction } from '../server.mjs'
 import { localStamp } from '../web/core.js'
 
 const logLine = (stamp, text) => stamp + '|test|Info|application|' + text + '\r\n'
@@ -123,16 +123,65 @@ test('only use actual image filenames, ignoring directory names, links and unrel
   assert.equal(scan().shot, null)
 })
 
-test('support dated coordinate names with seconds and preserve decimal commas', () => {
+test('support dated coordinate names with seconds, optional quaternion, scientific notation, and decimal commas', () => {
   assert.deepEqual(screenshot('2026-12-19_21-07-54_7.86, 38.06, -27.57_0.0, 0.0, 0.0, 1.0_.png'), {
     x: 7.86,
     y: 38.06,
     z: -27.57,
+    q: [0, 0, 0, 1],
   })
   assert.deepEqual(screenshot('2026-12-19[21-07-54]_7,86, 38,06, -27,57_0.png'), {
     x: 7.86,
     y: 38.06,
     z: -27.57,
   })
+  assert.deepEqual(
+    screenshot('2026-12-19[21-07-54]_7,86, 38,06, -27,57_-1,2E-05, 0,707, 0,0, 0,707_12,3 (0).png'),
+    {
+      x: 7.86,
+      y: 38.06,
+      z: -27.57,
+      q: [-1.2e-5, 0.707, 0, 0.707],
+    },
+  )
+  assert.deepEqual(screenshot('2026-12-19[21-07-54]_7.86, 38.06, -27.57_0, 0, 0, 0_1.png'), {
+    x: 7.86,
+    y: 38.06,
+    z: -27.57,
+  })
+  assert.deepEqual(screenshot('2026-12-19[21-07-54]_7.86, 38.06, -27.57_0, 0, 0, 1.bad.png'), {
+    x: 7.86,
+    y: 38.06,
+    z: -27.57,
+  })
   assert.equal(screenshot('EscapeFromTarkov_1, 2, 3_abc.jpg'), null)
+})
+
+test('return up to 10 chronological screenshots from the active raid and ignore far-future timestamps', (t) => {
+  const { root, scan } = setup(t)
+  const base = Date.now() - 15000
+  for (let i = 0; i < 12; i++) {
+    const mm = String(i).padStart(2, '0')
+    const file = join(root, `2026-12-20[14-${mm}]_${i}.5, 1.0, ${i * 2}.0_0, 0, 0, 1_1.png`)
+    writeFileSync(file, '')
+    const ts = new Date(base + i * 500)
+    utimesSync(file, ts, ts)
+  }
+  const future = join(root, '2026-12-20[14-59]_99.0, 1.0, 99.0_0, 0, 0, 1_1.png')
+  writeFileSync(future, '')
+  const futureTs = new Date(Date.now() + 600000)
+  utimesSync(future, futureTs, futureTs)
+  const res = scan()
+  assert.equal(res.shots.length, 10)
+  assert.equal(res.shots[0].x, 2.5)
+  assert.equal(res.shots.at(-1).x, 11.5)
+  assert.deepEqual(res.shot, res.shots.at(-1))
+})
+
+test('EADDRINUSE differentiates stale older server from current running guide server', () => {
+  assert.equal(portConflictAction({ logsFound: true }).action, 'stale')
+  assert.equal(portConflictAction({ logsFound: true, serverVersion: SERVER_VERSION - 1 }).action, 'stale')
+  assert.equal(portConflictAction({ logsFound: true, serverVersion: SERVER_VERSION }).action, 'reuse')
+  assert.equal(portConflictAction({ hello: 'other-app' }).action, 'error')
+  assert.equal(portConflictAction(null).action, 'error')
 })

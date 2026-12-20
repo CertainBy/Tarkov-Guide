@@ -1,11 +1,15 @@
 """Build offline Chinese PvE reference data. Run after scripts/fetch.py."""
 from pathlib import Path
+import argparse
 import json
+import os
 import re
-import shutil
 import subprocess
 
-cache = Path('.work')
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--maps-only', action='store_true', help='Only rebuild web/maps.json using the bundled SVGs')
+args = parser.parse_args()
+cache = Path(os.environ.get('TARKOV_WORK_DIR') or '.work')
 web = Path('web')
 def read(name):
     return json.loads((cache / (name + '.json')).read_text('utf-8'))
@@ -18,6 +22,37 @@ def loc(name):
     return lambda code: zh.get(code) or en.get(code) or code
 def point(o):
     return [round(o[k],2) for k in ('x','z')]
+
+deck_ids = {
+    'Helipad': 'helipad', 'Bridge Roof': 'deck15', 'Bridge': 'deck14',
+    'Stairs (blocked)': 'deck13', "Officers' Deck": 'deck12',
+    'Accommodation (upper)': 'deck11', 'Accommodation (mid)': 'deck10',
+    'Accommodation (lower)': 'deck09', 'Gym/Canteen': 'deck08',
+    'Infirmary': 'deck06', 'Storage/Security': 'deck05', 'Fuel Pumps': 'deck04',
+    'Fuel Pumps (lower)': 'deck03', 'Engine Room (upper)': 'deck02',
+    'Engine Room': 'deck01', 'Control Room': 'deck00',
+}
+tile_layers = {
+    'the-lab': {'Second Level': 'lab-2', 'Technical': 'lab-b'},
+    'icebreaker': deck_ids,
+}
+
+def floor_extents(key, g, info):
+    result = []
+    for source in g.get('layers', []):
+        layer = tile_layers[key][source['name']] if key in tile_layers else source.get('svgLayer')
+        if layer not in info['layers']:
+            continue
+        for extent in source['extents']:
+            entry = {'layer': layer, 'height': extent['height']}
+            if extent.get('bounds'):
+                # A source rectangle can end with a label after the two world-space corners.
+                entry['bounds'] = [rect[:2] for rect in extent['bounds']]
+            result.append(entry)
+    ground = 'lab' if key == 'the-lab' else info.get('ground')
+    if ground and g.get('heightRange'):
+        result.append({'layer': ground, 'height': g['heightRange']})
+    return result
 
 ms = db('maps')['maps']
 base = {'night-factory':'factory','ground-zero-21':'ground-zero','ground-zero-tutorial':'ground-zero','the-lab-dark':'the-lab'}
@@ -87,15 +122,22 @@ for id,m in ms.items():
               switches=[[label(s['name']),point(s['position'])] for s in m['switches']],
               bounds=g.get('svgBounds',g['bounds']),rotation=g['coordinateRotation'],north=m.get('coordinateToCardinalRotation',180))
     if 'svgPath' in g:
-        svg=(cache / (k+'.svg')).read_text('utf-8')
+        svg_dir = web / 'maps' if args.maps_only else cache
+        svg=(svg_dir / (k+'.svg')).read_text('utf-8')
         if re.search(r'<script|<foreignObject|onload=|href="https?:',svg,re.I):raise ValueError(k)
-        (web/'maps'/(k+'.svg')).write_text(svg,'utf-8')
+        if not args.maps_only:
+            (web/'maps'/(k+'.svg')).write_text(svg,'utf-8')
         info['ground']=g['svgLayer']
         info['layers']=[a['svgLayer'] for a in g.get('layers',[]) if a.get('svgLayer') and f'id="{a["svgLayer"]}"' in svg]
     else:
-        info['layers']={'the-lab':['lab','lab-b','lab-2'],'the-labyrinth':['maze'],'icebreaker':['helipad']+[f'deck{i:02d}' for i in reversed(range(16)) if i!=7]}[k]
+        info['layers']={'the-lab':['lab','lab-b','lab-2'],'the-labyrinth':['maze'],'icebreaker':list(deck_ids.values())}[k]
+    if len(info['layers']) + bool(info.get('ground')) > 1:
+        info['floorExtents'] = floor_extents(k, g, info)
     catalog[k]=info
 dump('maps',catalog)
+if args.maps_only:
+    raise SystemExit(0)
+
 quest, tdb, tr, trNames = loc('tasks'), db('tasks')['tasks'],db('traders'),db('traders_en')
 read_en=db('tasks_en')
 item_zh, item_en = db('items_zh'), db('items_en')

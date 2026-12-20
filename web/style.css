@@ -539,35 +539,87 @@ aside {
 }
 .marker.label {
   font-size: 13px;
-  color: #f1f2e8;
+  color: #f4f6ee;
   font-weight: 600;
   box-shadow: none;
   text-shadow:
-    0 1px 2px black,
-    0 0 4px #050b09,
-    1px 0 1px #111;
-  letter-spacing: 0.5px;
-  padding: 2px;
+    0 1px 3px #000,
+    0 0 6px #050b09,
+    1px 0 2px #000;
+  letter-spacing: 0.4px;
+  padding: 2px 4px;
+  z-index: 5;
+}
+.marker.label.tier-2 {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #dce5e0;
+  background: #101918bf;
+  border: 1px solid #48585466;
+  border-radius: 4px;
+  padding: 1px 5px;
+  text-shadow: 0 1px 2px #000;
+  letter-spacing: 0.2px;
+  z-index: 3;
+}
+.marker.label.tier-3 {
+  font-size: 11px;
+  font-weight: 500;
+  font-style: italic;
+  color: #9eb3ab;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 5px #050b09;
+  letter-spacing: 0.8px;
+  padding: 1px 3px;
+  z-index: 2;
 }
 .marker.label:hover {
   color: var(--gold);
 }
-.you {
-  z-index: 6;
-  border: 2px solid var(--gold);
-  border-radius: 50%;
-  background: #282a22;
-  color: var(--gold);
-  width: 29px;
-  height: 29px;
-  font: 700 15px Arial;
+.marker.label.tier-2:hover {
+  border-color: #f3c65e88;
 }
 .you {
   z-index: 10;
-  background: #3c94ef;
-  color: white;
-  border-color: white;
-  box-shadow: 0 0 0 8px #309bde55;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  filter: drop-shadow(0 2px 6px #000a);
+}
+.you.pulse {
+  width: 40px;
+  height: 40px;
+}
+.you-svg {
+  display: block;
+  overflow: visible;
+}
+.you-pulse {
+  fill: none;
+  stroke: #63c5ff;
+  stroke-width: 2;
+  transform-origin: 20px 20px;
+  animation: you-pulse 2s ease-out infinite;
+}
+@keyframes you-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .you-pulse {
+    animation: none;
+    opacity: 0.45;
+    transform: scale(1.4);
+  }
 }
 .extract,
 .quest,
@@ -757,6 +809,10 @@ aside {
   gap: 7px;
   color: #dce4e1;
 }
+.blue,
+#legend .blue {
+  color: #85cbff;
+}
 .gold,
 #legend .gold svg {
   color: var(--gold);
@@ -803,6 +859,12 @@ aside {
 #bubble strong {
   display: block;
   padding-right: 20px;
+}
+#bubble .bubble-sub {
+  margin: 2px 0 4px;
+  padding-right: 20px;
+  color: #9cb2ad;
+  font-size: 12px;
 }
 #bubble p {
   margin: 5px 0;
@@ -948,6 +1010,27 @@ dialog.wide {
 }
 .maplist small {
   font: 11px Arial;
+}
+#locateOpts {
+  margin-bottom: 14px;
+}
+.locate-opt {
+  padding: 10px 4px;
+}
+.locate-opt.on > svg {
+  color: var(--mint);
+}
+#landResults {
+  max-height: min(46vh, 380px);
+  overflow: auto;
+}
+.floor-chip {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+  background: #171f21;
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 .taglist {
   display: flex;
@@ -1300,7 +1383,14 @@ select {
     height: 33px;
   }
   .marker.label {
-    font-size: 10px;
+    font-size: 10.5px;
+  }
+  .marker.label.tier-2 {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+  .marker.label.tier-3 {
+    font-size: 9px;
   }
   .extract,
   .extract.destination {

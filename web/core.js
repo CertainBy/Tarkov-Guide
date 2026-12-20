@@ -29,19 +29,110 @@ export function geometry(k, m) {
     return {
       w,
       h: w,
-      north: lab ? 0 : 90,
+      north: m.north - m.rotation,
       point: ([x, z]) => [(lab ? 281.2 : 85.5) / t + z, (lab ? 193.7 : 128) / t + x],
     }
   }
-  if (k === 'icebreaker') return { w: 182, h: 182, point: ([x, z]) => [91 - x, 92 + z], north: 0 }
-  if (m.rotation === 90) return { w: d - b, h: a - c, point: ([x, z]) => [d - z, a - x], north: 0 }
+  if (k === 'icebreaker') return { w: 182, h: 182, point: ([x, z]) => [91 - x, 92 + z], north: m.north - m.rotation }
+  if (m.rotation === 90) return { w: d - b, h: a - c, point: ([x, z]) => [d - z, a - x], north: m.north - m.rotation }
+  const baseNorth = m.north - m.rotation
   return rotate
-    ? { w: d - b, h: a - c, turn: true, point: ([x, z]) => [z - b, x - c], north: -90 }
-    : { w: a - c, h: d - b, point: ([x, z]) => [a - x, z - b], north: 180 - m.north }
+    ? { w: d - b, h: a - c, turn: true, point: ([x, z]) => [z - b, x - c], north: baseNorth - 90 }
+    : { w: a - c, h: d - b, point: ([x, z]) => [a - x, z - b], north: baseNorth }
+}
+const shotNum = '(-?\\d+(?:[.,]\\d+)?(?:e[+-]?\\d+)?)'
+const shotDetailPattern = new RegExp(
+  `(?:^|_)${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_(?:${shotNum},\\s*${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_|\\s|$|\\.(?:png|jpe?g|webp)$))?|$)`,
+  'i',
+)
+const toNum = (n) => Number(n.replace(',', '.'))
+
+export function parseShotDetail(s) {
+  const m = shotDetailPattern.exec(String(s ?? '').trim())
+  if (!m) return null
+  const [x, y, z] = m.slice(1, 4).map(toNum)
+  if (![x, y, z].every(Number.isFinite)) return null
+  const out = { x, y, z }
+  if (m[4] !== undefined) {
+    const q = m.slice(4, 8).map(toNum)
+    if (q.every(Number.isFinite) && Math.hypot(...q) > 1e-6) out.q = q
+  }
+  return out
 }
 export function parseShot(s) {
-  const q = /(?:^|_)(-?\d+(?:[.,]\d+)?),\s*(-?\d+(?:[.,]\d+)?),\s*(-?\d+(?:[.,]\d+)?)(?:_|$)/.exec(s.trim())
-  return q ? q.slice(1).map((n) => Number(n.replace(',', '.'))) : null
+  const d = parseShotDetail(s)
+  return d ? [d.x, d.y, d.z] : null
+}
+export function headingFromQuaternion(geo, q) {
+  if (!geo || !Array.isArray(q) || q.length !== 4 || !q.every(Number.isFinite)) return null
+  const norm = Math.hypot(q[0], q[1], q[2], q[3])
+  if (norm < 1e-6) return null
+  const x = q[0] / norm,
+    y = q[1] / norm,
+    z = q[2] / norm,
+    w = q[3] / norm
+  // Unity left-handed forward = q * (0, 0, 1). Horizontal (fx, fz) stays yaw-accurate at any pitch.
+  let fx = 2 * (x * z + w * y)
+  let fz = 1 - 2 * (x * x + y * y)
+  if (Math.hypot(fx, fz) < 1e-3) {
+    // Looking straight up/down: derive horizontal forward from camera right vector q * (1, 0, 0).
+    const rx = 1 - 2 * (y * y + z * z)
+    const rz = 2 * (x * z - w * y)
+    fx = -rz
+    fz = rx
+    if (Math.hypot(fx, fz) < 1e-4) return null
+  }
+  const [x0, y0] = geo.point([0, 0])
+  const [x1, y1] = geo.point([fx, fz])
+  const dx = x1 - x0,
+    dy = y1 - y0
+  if (Math.hypot(dx, dy) < 1e-6) return null
+  const screenDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360
+  const bearing = (((screenDeg - (geo.north || 0)) % 360) + 360) % 360
+  return { screenDeg, bearing }
+}
+const compassDirs = ['北', '东北', '东', '东南', '南', '西南', '西', '西北']
+export function bearingLabel(bearing) {
+  if (!Number.isFinite(bearing)) return null
+  const deg = Math.round(((bearing % 360) + 360) % 360) % 360
+  const dir = compassDirs[Math.floor(((deg + 22.5) % 360) / 45)]
+  return { dir, deg, text: dir + ' ' + deg + '°' }
+}
+function inBounds(box, x, z) {
+  const [[x1, z1], [x2, z2]] = box
+  return x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && z >= Math.min(z1, z2) && z <= Math.max(z1, z2)
+}
+function inHeight(range, y) {
+  if (!Array.isArray(range) || range.length !== 2) return false
+  const [lo, hi] = range
+  return lo === hi ? y === lo : y >= lo && y < hi
+}
+export function matchFloor(map, floorIds, x, y, z) {
+  if (!Array.isArray(map?.floorExtents) || !Array.isArray(floorIds) || floorIds.length <= 1) return -1
+  if (![x, y, z].every(Number.isFinite)) return -1
+  const valid = map.floorExtents.filter((e) => floorIds.includes(e.layer) && inHeight(e.height, y))
+  const pickTightest = (list) =>
+    list.sort((a, b) => a.height[1] - a.height[0] - (b.height[1] - b.height[0]))[0]
+  const bounded = pickTightest(valid.filter((e) => e.bounds?.length && e.bounds.some((b) => inBounds(b, x, z))))
+  if (bounded) return floorIds.indexOf(bounded.layer)
+  const nonGround = pickTightest(valid.filter((e) => !e.bounds?.length && e.layer !== map.ground))
+  if (nonGround) return floorIds.indexOf(nonGround.layer)
+  const groundHit = pickTightest(valid.filter((e) => !e.bounds?.length && e.layer === map.ground))
+  if (groundHit) return floorIds.indexOf(groundHit.layer)
+  if (map.ground && floorIds.includes(map.ground)) return floorIds.indexOf(map.ground)
+  // For multi-deck maps without a ground fallback (e.g. Icebreaker), snap tiny threshold gaps (<= 0.25 m).
+  let nearest = null,
+    bestDist = 0.25
+  for (const e of map.floorExtents) {
+    if (e.bounds?.length || !floorIds.includes(e.layer) || !Array.isArray(e.height) || e.height.length !== 2)
+      continue
+    const dist = y < e.height[0] ? e.height[0] - y : y >= e.height[1] ? y - e.height[1] : 0
+    if (dist <= bestDist) {
+      bestDist = dist
+      nearest = e
+    }
+  }
+  return nearest ? floorIds.indexOf(nearest.layer) : -1
 }
 export function mergeLog(state, events) {
   let changed = false

@@ -67,11 +67,19 @@ try {
   await click('landmarks')
   await click('land:0')
   assert.equal(await p.locator('.you').count(), 1)
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'dot')
+  assert.match(await p.locator('#legend').innerText(), /我的位置/)
+  await click('landmarks')
+  await p.fill('#landSearch', '天际')
+  assert.ok((await p.locator('#landResults .row').count()) >= 1)
+  await p.locator('#landResults .row').first().click()
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'dot')
   await click('position')
-  await p.fill('#shot', '2026-12-19[06-28]_-16.1, 14.2, 335.00_-0.09, 0.1, 0.1, 1_1.01 (0).png')
+  await p.fill('#shot', '2026-12-19[06-28]_-16.1, 24.2, 335.00_-0.09, 0.1, 0.1, 1_1.01 (0).png')
   await click('paste')
   assert.equal(await p.locator('.loc').innerText(), '截图位置')
-  assert.match(await p.locator('#xyz').innerText(), /X -16\.1\s+Y 14\.2\s+Z 335/)
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'heading')
+  assert.match(await p.locator('#xyz').innerText(), /X -16\.1\s+Y 24\.2\s+Z 335\s+·\s+朝向/)
   const coords = await p.locator('#xyz').boundingBox()
   const notice = await p.locator('#toast').boundingBox()
   assert.ok(
@@ -79,8 +87,74 @@ try {
     'coordinates visible during notice',
   )
   await click('position')
+  await p.fill('#shot', '2026-12-19[06-30]_43.0, 24.2, 150.00_0, 0.707, 0, 0.707_2.01 (0).png')
+  await click('paste')
+  assert.equal(await p.locator('#lines .trail-seg').count(), 1)
+  assert.equal(await p.locator('#lines polyline').count(), 0)
+  await snap('heading-trail')
+  await click('position')
+  await click('locopt:heading')
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'dot')
+  assert.doesNotMatch(await p.locator('#xyz').innerText(), /朝向/)
+  await click('locopt:trail')
+  assert.equal(await p.locator('#lines .trail-seg').count(), 0)
+  await click('locopt:heading')
+  await click('locopt:trail')
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'heading')
+  assert.equal(await p.locator('#lines .trail-seg').count(), 1)
   await click('clearpos')
   assert.equal(await p.locator('#xyz').count(), 0)
+  assert.equal(await p.locator('#lines .trail-seg').count(), 0)
+  // Auto-floor switching via screenshot Y height on Interchange + floor-filtered shops & bilingual landmark search
+  await click('maps')
+  await click('map:interchange')
+  await p.waitForFunction(() => document.querySelector('#base img')?.naturalWidth > 0)
+  assert.match(await p.locator('[data-act="floor"]').innerText(), /地面层/)
+  assert.equal(await p.locator('.marker.label', { hasText: 'Kiba 枪店' }).count(), 0)
+  await click('position')
+  await p.fill('#shot', '2026-12-19[07-01]_0.0, 28.0, 0.0_0, 0.707, 0, 0.707_1.0 (0).png')
+  await click('paste')
+  assert.match(await p.locator('[data-act="floor"]').innerText(), /一层/)
+  assert.ok((await p.locator('.marker.label', { hasText: 'Kiba 枪店' }).count()) >= 1)
+  await snap('interchange-1f')
+  await click('position')
+  await p.fill('#shot', '2026-12-19[07-02]_0.0, 36.5, 0.0_0, 0, 0, 1_1.0 (0).png')
+  await click('paste')
+  assert.match(await p.locator('[data-act="floor"]').innerText(), /二层/)
+  assert.equal(await p.locator('.marker.label', { hasText: 'Kiba 枪店' }).count(), 0)
+  await snap('interchange-2f')
+  await click('position')
+  await click('locopt:autoFloor')
+  await p.fill('#shot', '2026-12-19[07-03]_0.0, 28.0, 0.0_0, 0, 0, 1_1.0 (0).png')
+  await click('paste')
+  assert.match(await p.locator('[data-act="floor"]').innerText(), /二层/)
+  await click('position')
+  await click('locopt:autoFloor')
+  await click('clearpos')
+  // Search English shop name in landmark modal and verify auto-switch to its floor + non-directional pulse dot
+  await click('landmarks')
+  await p.fill('#landSearch', 'Kiba')
+  assert.ok((await p.locator('#landResults .row', { hasText: 'Kiba 枪店' }).count()) >= 1)
+  await snap('landmark-search')
+  await p.locator('#landResults .row', { hasText: 'Kiba 枪店' }).first().click()
+  assert.match(await p.locator('[data-act="floor"]').innerText(), /一层/)
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'dot')
+  await snap('dot-no-heading')
+  // Clicking a building label shows Chinese title + English original name in bubble
+  await p.locator('.marker.label', { hasText: 'Kiba 枪店' }).first().click()
+  assert.match(await p.locator('#bubble .bubble-sub').innerText(), /Kiba/)
+  await click('hide')
+  // Zooming in on Streets reveals Tier-2 buildings and Tier-3 street names
+  await click('maps')
+  await click('map:streets-of-tarkov')
+  await p.waitForFunction(() => document.querySelector('#base img')?.naturalWidth > 0)
+  await click('zoom:1')
+  await click('zoom:1')
+  assert.ok((await p.locator('.marker.label.tier-2').count()) > 0, 'tier-2 buildings appear on zoom')
+  assert.ok((await p.locator('.marker.label.tier-3').count()) > 0, 'tier-3 streets appear on zoom')
+  await snap('streets-zoomed')
+  await click('maps')
+  await click('map:ground-zero')
   await click('tab:goals')
   await click('maptasks')
   await click('open:657315ddab5a49b71f098853')
@@ -186,14 +260,39 @@ try {
   assert.match(await p.locator('#shotHint').innerText(), /文件名/)
   await snap('screenshot-waiting')
   response.shotFolders[1].state = 'coordinates'
-  response.shot = { x: -327, y: 15, z: 19, time: Date.now() }
+  const t1 = Date.now() - 5000
+  const t2 = Date.now()
+  response.shot = { x: -327, y: 15, z: 19, q: [0, 0.707, 0, 0.707], time: t2 }
+  response.shots = [
+    { x: -252, y: 15, z: -37, q: [0, 0.707, 0, 0.707], time: t1 },
+    response.shot,
+  ]
   await p.locator('#shotStatus').filter({ hasText: 'X -327' }).waitFor({ timeout: 9000 })
   assert.equal(await p.inputValue('#shot'), 'EscapeFromTarkov_example.jpg')
   assert.match(await p.locator('#shotFolders').innerText(), /有坐标/)
   await click('close')
   assert.equal(await p.locator('.you').count(), 1)
-  assert.match(await p.locator('#xyz').innerText(), /X -327\s+Y 15\s+Z 19/)
+  assert.equal(await p.locator('.you').getAttribute('data-mode'), 'heading')
+  assert.equal(await p.locator('#lines .trail-seg').count(), 1)
+  assert.match(await p.locator('#xyz').innerText(), /X -327\s+Y 15\s+Z 19\s+·\s+朝向/)
   await snap('screenshot-located')
+  // Clearing position records trail cutoff so the next shot C does not resurrect cleared A/B
+  await click('position')
+  await click('clearpos')
+  assert.equal(await p.locator('#lines .trail-seg').count(), 0)
+  const t3 = Date.now() + 1000
+  response.shot = { x: 10, y: 15, z: -3, q: [0, 1, 0, 0], time: t3 }
+  response.shots = [...response.shots, response.shot]
+  await p.locator('#xyz').filter({ hasText: 'X 10' }).waitFor({ timeout: 9000 })
+  assert.equal(await p.locator('#lines .trail-seg').count(), 0, 'cleared shots A/B do not resurrect when C arrives')
+  // Auto-switch raid closes stale map-scoped landmark modal instead of indexing wrong map
+  await click('landmarks')
+  assert.equal(await p.locator('#dialog').evaluate((el) => el.open), true)
+  response.raid = { key: 'bigmap', stamp: new Date(Date.now() + 2000).toISOString() }
+  response.shot = null
+  response.shots = []
+  await p.locator('#area strong').filter({ hasText: '海关' }).waitFor({ timeout: 9000 })
+  assert.equal(await p.locator('#dialog').evaluate((el) => el.open), false)
   console.log(
     'Landmarks, screenshot, task status, counts, pins, reload, notes, backup restore, custom tasks OK',
   )

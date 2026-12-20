@@ -3,7 +3,17 @@ import { setProgress } from './supplies.js'
 import { stockView } from './stock-view.js'
 import { referenceView } from './reference-view.js'
 import { folderControls } from './folder-controls.js'
-import { geometry, mapKey, parseShot, statusOf, mergeLog, localStamp } from './core.js'
+import {
+  geometry,
+  mapKey,
+  parseShotDetail,
+  headingFromQuaternion,
+  bearingLabel,
+  matchFloor,
+  statusOf,
+  mergeLog,
+  localStamp,
+} from './core.js'
 
 const $ = (id) => document.getElementById(id)
 const json = async (p) => {
@@ -40,15 +50,18 @@ const btn = (a, body, c = '', label = '') =>
   '</button>'
 const tool = (a, i, l, c = '') => btn(a, icon(i, 19), 'square ' + c, l)
 const storeKey = 'eft.pve.v1'
+const defaultLocate = () => ({ heading: true, trail: true, autoFloor: true })
 const defaults = () => ({
   manual: {},
   log: {},
   pins: [],
   custom: [],
   layers: { labels: true, exits: true, danger: true, tasks: true, switches: false },
+  locate: defaultLocate(),
   follow: true,
 })
 let state = Object.assign(defaults(), JSON.parse(localStorage.getItem(storeKey) || '{}'))
+state.locate = Object.assign(defaultLocate(), state.locate)
 delete state.learned
 function save() {
   localStorage.setItem(storeKey, JSON.stringify(state))
@@ -86,6 +99,9 @@ let key = Object.hasOwn(locations, state.map) ? state.map : 'ground-zero',
   floor = 0
 let focusExit = -1,
   position = null,
+  trail = [],
+  trailCutoff = 0,
+  trailMode = '',
   region = null,
   view = null,
   result = null,
@@ -198,8 +214,15 @@ function toast(t) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => ($('toast').hidden = true), 3600)
 }
-function modal(title, html, cls = '') {
+function modal(title, html, cls = '', scope = '') {
   dlg.className = cls
+  if (scope) {
+    dlg.dataset.scope = scope
+    dlg.dataset.map = scope === 'map' ? key : ''
+  } else {
+    delete dlg.dataset.scope
+    delete dlg.dataset.map
+  }
   dlg.innerHTML =
     '<div class="modalhead"><h2>' +
     title +
@@ -387,7 +410,62 @@ function mapList() {
     'wide',
   )
 }
+function mapLandmarks(k = key) {
+  return (locations[k] || []).map((entry, index) => {
+    const [x, z, name, meta] = entry
+    const m = meta && typeof meta === 'object' ? meta : {}
+    return {
+      index,
+      at: [x, z],
+      name,
+      en: m.en || '',
+      tier: m.tier || 1,
+      floors: Array.isArray(m.floors) && m.floors.length ? m.floors : null,
+      alias: Array.isArray(m.alias) ? m.alias : [],
+      note: m.note || '',
+    }
+  })
+}
+function floorLabelList(ids) {
+  return ids ? ids.map((f) => floorNames[f] || f).join(' / ') : ''
+}
+function activeBearing(pos = position) {
+  return pos?.heading && state.locate.heading ? bearingLabel(pos.heading.bearing) : null
+}
+function selfPositionSvg(pos) {
+  const showHeading = Boolean(pos?.heading && state.locate.heading)
+  if (showHeading) {
+    const deg = pos.heading.screenDeg.toFixed(1)
+    return (
+      '<svg class="you-svg" aria-hidden="true" width="48" height="48" viewBox="0 0 48 48">' +
+      '<circle cx="24" cy="24" r="14.5" fill="#38a2ff2b"/>' +
+      '<g transform="rotate(' +
+      deg +
+      ' 24 24)">' +
+      '<path d="M24 2.2 L30.2 12.2 L24 9.8 L17.8 12.2 Z" fill="#ffffff" stroke="#154770" stroke-width="1.4" stroke-linejoin="round"/>' +
+      '<path d="M24 4.2 L28.2 10.9 L24 9.2 L19.8 10.9 Z" fill="#68cbff"/>' +
+      '</g>' +
+      '<circle cx="24" cy="24" r="7.4" fill="#2c91f2" stroke="#ffffff" stroke-width="2.4"/>' +
+      '<circle cx="24" cy="24" r="2.4" fill="#ffffff"/>' +
+      '</svg>'
+    )
+  }
+  return (
+    '<svg class="you-svg" aria-hidden="true" width="40" height="40" viewBox="0 0 40 40">' +
+    '<circle class="you-pulse" cx="20" cy="20" r="9"/>' +
+    '<circle cx="20" cy="20" r="13" fill="#38a2ff30"/>' +
+    '<circle cx="20" cy="20" r="7.4" fill="#2c91f2" stroke="#ffffff" stroke-width="2.4"/>' +
+    '<circle cx="20" cy="20" r="2.4" fill="#ffffff"/>' +
+    '</svg>'
+  )
+}
+const selfLegendSvg =
+  '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.8" fill="#38a2ff38"/><circle cx="8" cy="8" r="4.2" fill="#2c91f2" stroke="#ffffff" stroke-width="1.6"/></svg>'
 function mapTools() {
+  const bearing = activeBearing()
+  const xyzText = position?.xyz
+    ? position.xyz + (bearing ? '  ·  朝向 ' + bearing.text : '')
+    : ''
   $('mapTools').innerHTML =
     '<div class="maptop">' +
     btn('layers', icon('layers', 18) + '图层 ' + icon('chevron-down', 14), 'floating') +
@@ -413,9 +491,11 @@ function mapTools() {
       icon('locate-fixed', 19) + (position ? esc(position.name) : '截图定位'),
       'floating loc ' + (position ? 'set' : ''),
     ) +
-    (position?.xyz ? '<output id="xyz" aria-label="截图坐标">' + esc(position.xyz) + '</output>' : '')
+    (xyzText ? '<output id="xyz" aria-label="截图坐标">' + esc(xyzText) + '</output>' : '')
   $('legend').innerHTML =
-    '<span class="green">' +
+    '<span class="blue">' +
+    selfLegendSvg +
+    '我的位置</span><span class="green">' +
     icon('log-out', 16) +
     '撤离点</span><span class="orange">' +
     icon('flag', 15) +
@@ -529,6 +609,12 @@ function center(p, amount = 1.55) {
   paint()
 }
 const pointList = (ps) => ps.map((p) => region.point(p).join(',')).join(' ')
+function labelHalfSize(text, tier) {
+  let units = 0
+  for (const ch of text) units += ch.charCodeAt(0) > 255 ? 1 : 0.62
+  const font = tier === 1 ? 13 : tier === 2 ? 11.5 : 11
+  return [Math.max(18, (units * font) / 2 + 5), tier === 1 ? 10 : 8.5]
+}
 let marks = []
 function paint() {
   if (!view) return
@@ -571,26 +657,66 @@ function paint() {
         1.25 / s +
         '"/>'
     }
+  if (state.locate.trail && trail.length > 1) {
+    const pts = trail.map((t) => region.point(t.at))
+    const segCount = pts.length - 1
+    for (let i = 1; i < pts.length; i++) {
+      const ratio = i / segCount
+      const opacity = (0.28 + 0.64 * ratio).toFixed(2)
+      const strokeW = ((1.7 + 1.1 * ratio) / s).toFixed(3)
+      const dash = (6 / s).toFixed(3) + ' ' + (4 / s).toFixed(3)
+      const [x1, y1] = pts[i - 1],
+        [x2, y2] = pts[i]
+      svg +=
+        '<line class="trail-seg" x1="' +
+        x1 +
+        '" y1="' +
+        y1 +
+        '" x2="' +
+        x2 +
+        '" y2="' +
+        y2 +
+        '" stroke="#5cb8ff" stroke-opacity="' +
+        opacity +
+        '" stroke-width="' +
+        strokeW +
+        '" stroke-dasharray="' +
+        dash +
+        '" stroke-linecap="round"/>'
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ratio = (i + 1) / pts.length
+      const opacity = (0.32 + 0.56 * ratio).toFixed(2)
+      const [px, py] = pts[i]
+      svg +=
+        '<circle class="trail-dot" cx="' +
+        px +
+        '" cy="' +
+        py +
+        '" r="' +
+        (3.6 / s).toFixed(3) +
+        '" fill="#5cb8ff" fill-opacity="' +
+        opacity +
+        '" stroke="#0e1921" stroke-opacity="' +
+        opacity +
+        '" stroke-width="' +
+        (1.3 / s).toFixed(3) +
+        '"/>'
+    }
+  }
   lines.innerHTML = svg
   marks = []
   const occupied = []
-  function mark(at, body, action, cls, title, info, space = 0) {
-    const [a, b] = screen(at)
-    if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
-    if (
-      space &&
-      occupied.some(
-        ([u, v, width, height]) => Math.abs(u - a) < width + space && Math.abs(v - b) < height + 9,
-      )
-    )
-      return
-    occupied.push([a, b, space || 16, space ? 10 : 16])
+  const collides = (cx, cy, hw, hh) =>
+    occupied.some(([u, v, ow, oh]) => Math.abs(u - cx) < ow + hw && Math.abs(v - cy) < oh + hh)
+  function pushMark({ at, a, b, body, action, cls, title, sub = '', info = '', attrs = '' }) {
     const style = 'left:' + a + 'px;top:' + b + 'px'
     const id = marks.length
     marks.push({
       at,
       action,
       title,
+      sub,
       info,
       a,
       b,
@@ -601,7 +727,9 @@ function paint() {
         style +
         '" data-mark="' +
         id +
-        '" title="' +
+        '"' +
+        attrs +
+        ' title="' +
         esc(title) +
         '" aria-label="' +
         esc(title) +
@@ -610,10 +738,36 @@ function paint() {
         '</button>',
     })
   }
-  if (position) mark(position.at, icon('navigation-2', 19), 'position', 'you', position.name, position.desc)
+  function markIcon(at, body, action, cls, title, info, extra = {}) {
+    const [a, b] = screen(at)
+    if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
+    occupied.push([a, b, extra.hw || 15, extra.hh || 15])
+    pushMark({ at, a, b, body, action, cls, title, sub: extra.sub || '', info, attrs: extra.attrs || '' })
+  }
+  if (position) {
+    const bearing = activeBearing()
+    const hasHeading = Boolean(bearing)
+    const desc = bearing ? position.desc + ' · 朝向 ' + bearing.text : position.desc
+    const sub = hasHeading
+      ? '截图视角朝向 · ' + bearing.text
+      : position.automatic || position.xyz
+        ? '截图坐标（无朝向数据）'
+        : '手选参考位置'
+    const attrs =
+      ' data-mode="' +
+      (hasHeading ? 'heading' : 'dot') +
+      '"' +
+      (hasHeading ? ' data-angle="' + Math.round(position.heading.screenDeg) + '"' : '')
+    markIcon(position.at, selfPositionSvg(position), 'position', 'you ' + (hasHeading ? 'directed' : 'pulse'), position.name, desc, {
+      hw: 18,
+      hh: 18,
+      sub,
+      attrs,
+    })
+  }
   const target = focusExit
   const seen = [],
-    names = []
+    visibleExits = []
   if (state.layers.exits || target >= 0)
     m.exits
       .map((e, i) => [e, i])
@@ -621,6 +775,7 @@ function paint() {
       .forEach(([e, i]) => {
         if (i !== target && (!state.layers.exits || (e.side !== 'shared' && e.side !== side))) return
         const [a, b] = screen(e.at)
+        if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
         if (i !== target && seen.some((pt) => Math.hypot(a - pt[0], b - pt[1]) < 25)) return
         seen.push([a, b])
         const selected = i === target
@@ -629,28 +784,34 @@ function paint() {
         )
         let text = exitName(e)
         if (text.length > 15) text = text.replace('地下室楼梯', '地下室')
-        const above = b > grid.clientHeight - 90 || (selected && b < grid.clientHeight * 0.45)
-        const labelY = b + (above ? -32 : 32),
-          half = 8 + text.length * 6
-        const hide =
-          !selected && names.some(([x, y, len]) => Math.abs(x - a) < half + len && Math.abs(y - labelY) < 25)
-        if (!hide) {
-          names.push([a, labelY, half])
-          occupied.push([a, labelY, half, 12])
+        const half = 8 + text.length * 5.8
+        const align = a < 95 ? 'L' : a > grid.clientWidth - 110 ? 'R' : ''
+        const alignCls = align ? 'align' + align + ' ' : ''
+        const labelX = align === 'L' ? a - 14 + half : align === 'R' ? a + 14 - half : a
+        occupied.push([a, b, selected ? 18 : 14, selected ? 18 : 14])
+        const entry = { e, i, a, b, selected, special, text, half, alignCls, labelX }
+        if (selected) {
+          const above = b > grid.clientHeight - 90 || b < grid.clientHeight * 0.45
+          const labelY = b + (above ? -34 : 34)
+          occupied.push([labelX, labelY, half, 12])
+          pushMark({
+            at: e.at,
+            a,
+            b,
+            body: icon('log-out', 19) + '<span>' + esc(text) + '</span>',
+            action: 'exit:' + i,
+            cls:
+              'extract destination ' +
+              (special ? 'special ' : '') +
+              (above ? 'above ' : '') +
+              alignCls,
+            title: e.name,
+            sub: e.en,
+            info: e.note,
+          })
+        } else {
+          visibleExits.push(entry)
         }
-        mark(
-          e.at,
-          icon('log-out', selected ? 19 : 16) + '<span>' + esc(text) + '</span>',
-          'exit:' + i,
-          'extract ' +
-            (selected ? 'destination ' : '') +
-            (special ? 'special ' : '') +
-            (hide ? 'compact ' : '') +
-            (above ? 'above ' : '') +
-            (a < 95 ? 'alignL ' : a > grid.clientWidth - 110 ? 'alignR ' : ''),
-          e.name,
-          e.note,
-        )
       })
   if (state.layers.tasks)
     for (const t of visibleGoals())
@@ -658,31 +819,104 @@ function paint() {
         if (checked(t, g) >= g.n) continue
         g.points.forEach(([k, a, b, alt]) => {
           if (k === key)
-            mark(
+            markIcon(
               [a, b],
               icon('flag', 15),
               'detail:' + t.id,
               'quest',
               t.name,
               g.name + ' · 高度 ' + alt + ' m',
+              { hw: 14, hh: 14 },
             )
         })
       }
   if (state.layers.switches)
     for (const [name, at] of m.switches)
-      mark(at, icon('settings-2', 15), '', 'switch', name, '对照所在楼层找到开关。')
-  if (state.layers.labels)
-    locations[key].forEach((p) =>
-      mark(
-        p,
-        esc(p[2]),
-        'land:' + locations[key].indexOf(p),
-        'label',
-        p[2],
-        '将这里标为你的当前位置。',
-        Math.max(22, p[2].length * 5),
-      ),
-    )
+      markIcon(at, icon('settings-2', 15), '', 'switch', name, '对照所在楼层找到开关。', { hw: 14, hh: 14 })
+
+  const curFloor = floors()[floor]
+  const zoomRatio = s / view.initial
+  const floorLandmarks = state.layers.labels
+    ? mapLandmarks(key).filter((l) => !l.floors || l.floors.includes(curFloor))
+    : []
+  const placeLandmark = (l, offsets) => {
+    const [a, b] = screen(l.at)
+    if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
+    const [hw, hh] = labelHalfSize(l.name, l.tier)
+    for (const dy of offsets) {
+      const py = b + dy
+      if (py < 12 || py > grid.clientHeight - 12) continue
+      if (collides(a, py, hw, hh)) continue
+      occupied.push([a, py, hw, hh])
+      const floorHint = l.floors ? floorLabelList(l.floors) : ''
+      const subParts = [l.en, floorHint].filter(Boolean)
+      const info = l.note ? l.note + ' · 可将这里标为当前位置。' : '将这里标为你的当前位置。'
+      pushMark({
+        at: l.at,
+        a,
+        b: py,
+        body: esc(l.name),
+        action: 'land:' + l.index,
+        cls: 'label tier-' + l.tier,
+        title: l.name,
+        sub: subParts.join(' · '),
+        info,
+        attrs: ' data-tier="' + l.tier + '"',
+      })
+      return
+    }
+  }
+  // 1. Place Tier-1 primary buildings BEFORE non-selected extract text pills so key buildings stay visible.
+  for (const l of floorLandmarks) {
+    if (l.tier === 1) placeLandmark(l, [0, -18, 18, -32, 32])
+  }
+  // 2. Place non-selected extract markers & labels, flipping above/below to dodge Tier-1 building names.
+  for (const { e, i, a, b, special, text, half, alignCls, labelX } of visibleExits) {
+    const preferAbove = b > grid.clientHeight - 90
+    const order = preferAbove ? [true, false] : [false, true]
+    let above = preferAbove,
+      hide = true
+    for (const tryAbove of order) {
+      const labelY = b + (tryAbove ? -30 : 30)
+      if (labelY < 16 || labelY > grid.clientHeight - 16) continue
+      if (!collides(labelX, labelY, half, 11)) {
+        above = tryAbove
+        hide = false
+        occupied.push([labelX, labelY, half, 11])
+        break
+      }
+    }
+    pushMark({
+      at: e.at,
+      a,
+      b,
+      body: icon('log-out', 16) + '<span>' + esc(text) + '</span>',
+      action: 'exit:' + i,
+      cls:
+        'extract ' +
+        (special ? 'special ' : '') +
+        (hide ? 'compact ' : '') +
+        (above ? 'above ' : '') +
+        alignCls,
+      title: e.name,
+      sub: e.en,
+      info: e.note,
+    })
+  }
+  // 3. Progressively reveal Tier-2 secondary buildings/shops/rooms and Tier-3 streets as the player zooms in.
+  const isIndoorLayer = floor > 0 || key === 'the-lab' || key === 'factory'
+  const showTier2 = zoomRatio >= (isIndoorLayer ? 0.98 : 1.15)
+  const showTier3 = zoomRatio >= 1.15
+  if (showTier2) {
+    for (const l of floorLandmarks) {
+      if (l.tier === 2) placeLandmark(l, [0, -15, 15])
+    }
+  }
+  if (showTier3) {
+    for (const l of floorLandmarks) {
+      if (l.tier === 3) placeLandmark(l, [0])
+    }
+  }
   $('markers').innerHTML = marks.map((o) => o.html).join('')
   const scale = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].filter((n) => s * n < 100).at(-1) || 1
   $('scale').innerHTML = '<i style="width:' + s * scale + 'px"></i>' + scale + ' m'
@@ -700,6 +934,7 @@ function showBubble(o) {
     '<strong>' +
     esc(o.title) +
     '</strong>' +
+    (o.sub ? '<small class="bubble-sub">' + esc(o.sub) + '</small>' : '') +
     tool('hide', 'x', '关闭') +
     '<p>' +
     esc(o.info) +
@@ -716,51 +951,160 @@ function showBubble(o) {
       ),
     ) + 'px'
 }
+function inMap(at) {
+  const [a, b] = region.point(at)
+  return a >= 0 && b >= 0 && a <= region.w && b <= region.h
+}
 function setMap(k) {
   key = k
   state.map = k
   save()
   floor = 0
   position = null
+  trail = []
+  trailCutoff = 0
+  trailMode = ''
   focusExit = -1
   side = 'pmc'
   region = geometry(k, current())
+  if (dlg.open && dlg.dataset.scope === 'map') dlg.close()
   hideBubble()
   drawBase()
   mapTools()
   left()
   fit()
 }
-function setPosition(at, name, desc, xyz = '', automatic = false) {
-  const [a, b] = region.point(at)
-  if (a < 0 || b < 0 || a > region.w || b > region.h) {
-    toast('坐标超出当前地图，请先核对地图名称。')
-    return
+function pushTrail(at, time = Date.now()) {
+  const prev = trail.at(-1)
+  if (prev && Math.hypot(prev.at[0] - at[0], prev.at[1] - at[1]) < 0.5) return
+  trail.push({ at, time })
+  if (trail.length > 10) trail = trail.slice(-10)
+}
+function syncTrail(shots) {
+  const next = []
+  for (const s of shots) {
+    const at = [s.x, s.z]
+    if (!inMap(at)) continue
+    const prev = next.at(-1)
+    if (prev && Math.hypot(prev.at[0] - at[0], prev.at[1] - at[1]) < 0.5) continue
+    next.push({ at, time: s.time })
   }
-  position = { at, name, desc, xyz, automatic }
+  trail = next.slice(-10)
+}
+function nearestLandmark(at) {
+  const curFloor = floors()[floor]
+  const pool = mapLandmarks(key).filter((l) => l.tier <= 2 && (!l.floors || l.floors.includes(curFloor)))
+  if (!pool.length) return null
+  return [...pool].sort(
+    (a, b) => Math.hypot(a.at[0] - at[0], a.at[1] - at[1]) - Math.hypot(b.at[0] - at[0], b.at[1] - at[1]),
+  )[0]
+}
+function setPosition(at, name, desc, xyz = '', automatic = false, heading = null, zoomAmount = 1.35, extraToast = '') {
+  if (!inMap(at)) {
+    toast('坐标超出当前地图，请先核对地图名称。')
+    return false
+  }
+  position = { at, name, desc, xyz, automatic, heading }
   hideBubble()
   mapTools()
-  center(at, 1.35)
-  const near = [...locations[key]].sort(
-    (a, b) => Math.hypot(a[0] - at[0], a[1] - at[1]) - Math.hypot(b[0] - at[0], b[1] - at[1]),
-  )[0]
-  toast(name + ' · 附近参考点为「' + near[2] + '」')
+  center(at, zoomAmount)
+  const near = nearestLandmark(at)
+  const bearing = activeBearing()
+  const parts = [name]
+  if (extraToast) parts.push(extraToast)
+  if (bearing) parts.push('朝向 ' + bearing.text)
+  if (near) parts.push('附近参考点为「' + near.name + '」')
+  toast(parts.join(' · '))
+  return true
 }
-function setShotPosition([x, y, z], source, automatic = false) {
+function setShotPosition([x, y, z], source, automatic = false, q = null, fromBatch = false) {
+  const at = [x, z]
+  if (!inMap(at)) {
+    toast('坐标超出当前地图，请先核对地图名称。')
+    return false
+  }
+  let switchedFloor = ''
+  if (state.locate.autoFloor && floors().length > 1) {
+    const targetFloor = matchFloor(current(), floors(), x, y, z)
+    if (targetFloor >= 0 && targetFloor !== floor) {
+      floor = targetFloor
+      drawBase()
+      switchedFloor = '已切至「' + (floorNames[floors()[floor]] || floors()[floor]) + '」'
+    }
+  }
+  if (!fromBatch) pushTrail(at)
+  const heading = q ? headingFromQuaternion(region, q) : null
   const xyz = 'X ' + x + '   Y ' + y + '   Z ' + z
-  setPosition([x, z], '截图位置', source + ' · ' + xyz, xyz, automatic)
+  return setPosition(at, '截图位置', source + ' · ' + xyz, xyz, automatic, heading, 1.35, switchedFloor)
+}
+function renderLandmarkResults(term = '') {
+  const box = $('landResults')
+  if (!box) return
+  const all = mapLandmarks(key)
+  const tokens = term.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) {
+    const core = all.filter((l) => l.tier === 1)
+    const list = core.length ? core : all
+    box.innerHTML =
+      '<div class="eyeline"><span>常用核心地标</span><span>共 ' +
+      all.length +
+      ' 处建筑/区域</span></div><div class="taglist">' +
+      list
+        .map((l) =>
+          btn(
+            'land:' + l.index,
+            esc(l.name) +
+              (l.floors && !l.floors.includes(floors()[floor])
+                ? ' <em class="floor-chip">' + esc(floorLabelList(l.floors)) + '</em>'
+                : ''),
+          ),
+        )
+        .join('') +
+      '</div>'
+    return
+  }
+  const matches = all.filter((l) => {
+    const hay = [l.name, l.en, ...l.alias, l.note, floorLabelList(l.floors)].join(' ').toLowerCase()
+    return tokens.every((t) => hay.includes(t))
+  })
+  box.innerHTML =
+    '<div class="eyeline"><span>搜索结果</span><span>' +
+    matches.length +
+    ' 处</span></div>' +
+    (matches
+      .slice(0, 80)
+      .map((l) => {
+        const sub = [l.en, l.floors ? floorLabelList(l.floors) : '', l.note].filter(Boolean).join(' · ')
+        return btn(
+          'land:' + l.index,
+          '<div><strong>' +
+            esc(l.name) +
+            '</strong>' +
+            (sub ? '<small>' + esc(sub) + '</small>' : '') +
+            '</div>' +
+            icon('chevron-right', 15),
+          'row',
+        )
+      })
+      .join('') || '<p class="empty">没有找到匹配的建筑、商铺或街道。</p>')
 }
 function landmarks() {
   modal(
     current().name + ' · 地标定位',
-    btn('position', icon('locate-fixed') + '使用截图定位', 'secondary') +
-      '<h3>选择当前位置</h3><div class="taglist">' +
-      locations[key].map((l, i) => btn('land:' + i, esc(l[2]))).join('') +
-      '</div>',
+    '<div class="bar"><input id="landSearch" placeholder="搜索中文/英文建筑、商铺或街道名…" aria-label="搜索建筑或地标">' +
+      btn('position', icon('locate-fixed') + '截图定位', 'secondary') +
+      '</div><div id="landResults"></div>',
+    '',
+    'map',
   )
+  renderLandmarkResults('')
+  $('landSearch').oninput = (e) => renderLandmarkResults(e.target.value)
 }
 function shotStatus() {
-  if (position) return position.name + ' · ' + position.desc
+  if (position) {
+    const bearing = activeBearing()
+    return position.name + ' · ' + position.desc + (bearing ? ' · 朝向 ' + bearing.text : '')
+  }
   if (!result) return '暂未连接本机服务'
   if (!result.logsFound) return '未找到游戏日志，请手动选择地图并粘贴文件名'
   if (result.mode !== 'pve' || !recentRaid(result.raid)) return '等待新的 PvE 战局'
@@ -769,22 +1113,47 @@ function shotStatus() {
   if (raidMap !== key) return '本局在' + maps[raidMap].name + '，请切换地图'
   return '等待本局带坐标的游戏截图'
 }
+function renderLocateToggles() {
+  const el = $('locateOpts')
+  if (!el) return
+  const items = [
+    ['heading', '显示截图朝向与方位', '解析截图视角四元数并显示方向尖角与方位角'],
+    ['trail', '显示连续截图移动轨迹', '保留本局最近 10 个拍照点与淡化虚线轨迹'],
+    ['autoFloor', '按截图高度自动切换楼层', '多层地图根据 Y 高度自动切层，可随时手动切回'],
+  ]
+  el.innerHTML = items
+    .map(([k, title, desc]) =>
+      btn(
+        'locopt:' + k,
+        '<div><strong>' +
+          title +
+          '</strong><small>' +
+          desc +
+          '</small></div>' +
+          icon(state.locate[k] ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (state.locate[k] ? 'on' : ''),
+      ),
+    )
+    .join('')
+}
 function updateShotDialog() {
   if (!dlg.open || !$('shotStatus')) return
   const status = current().name + ' · ' + shotStatus()
   if ($('shotStatus').textContent !== status) $('shotStatus').textContent = status
   folders.update(result)
+  renderLocateToggles()
   $('shotClear').hidden = !position
 }
 function locateDialog() {
   modal(
     '截图定位',
-    '<p>进战局后按游戏内的「截图」键，向导每 5 秒读取一次文件名。蓝点标记拍照位置，移动后请再截一张。</p>' +
+    '<p>进战局后按游戏内的「截图」键，向导每 5 秒读取一次文件名。蓝点标记拍照位置，含视角数据时指向当前朝向，移动后再截一张可更新轨迹。</p>' +
       '<div class="shot-info"><div class="shot-title">' +
       icon('locate-fixed') +
       '<strong id="shotStatus" role="status"></strong></div><div id="shotFolders"></div></div>' +
       folders.html +
       '<p class="muted">选择游戏原图所在的文件夹。普通 ShareX 截图通常没有坐标，向导也会检查游戏默认目录。</p>' +
+      '<h3>定位显示与联动</h3><div id="locateOpts"></div>' +
       '<label for="shot">手动定位</label><input id="shot" placeholder="粘贴游戏截图原文件名或 X, Y, Z" aria-label="截图文件名或坐标"><div class="formactions">' +
       btn('landmarks', '选择地标', 'secondary') +
       btn('paste', '在图上定位', 'primary') +
@@ -1114,6 +1483,16 @@ function settings() {
       await reference.validate(data.state.hideout)
       if (!confirm('用此备份覆盖当前浏览器进度？')) return
       state = { ...defaults(), ...data.state }
+      state.locate = Object.assign(
+        defaultLocate(),
+        data.state.locate && typeof data.state.locate === 'object'
+          ? Object.fromEntries(
+              ['heading', 'trail', 'autoFloor']
+                .filter((k) => typeof data.state.locate[k] === 'boolean')
+                .map((k) => [k, data.state.locate[k]]),
+            )
+          : {},
+      )
       delete state.learned
       save()
       location.reload()
@@ -1212,28 +1591,60 @@ function dispatch(a) {
       landmarks()
       break
     case 'land': {
+      const stale = dlg.open && dlg.dataset.map && dlg.dataset.map !== key
       dlg.close()
-      const p = locations[key][+id]
-      setPosition(p.slice(0, 2), '手选位置', p[2])
+      if (stale) break
+      const idx = +id
+      const list = mapLandmarks(key)
+      if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) break
+      const l = list[idx]
+      let switchedFloor = ''
+      if (l.floors && !l.floors.includes(floors()[floor])) {
+        const nextFloor = floors().indexOf(l.floors[0])
+        if (nextFloor >= 0) {
+          floor = nextFloor
+          drawBase()
+          switchedFloor = '已切至「' + (floorNames[floors()[floor]] || floors()[floor]) + '」'
+        }
+      }
+      trail = []
+      trailMode = ''
+      trailCutoff = Math.max(lastShot, result?.shot?.time || 0)
+      const labelDesc = l.en ? l.name + ' (' + l.en + ')' : l.name
+      setPosition(l.at, '手选位置', labelDesc, '', false, null, l.tier >= 2 ? 1.8 : 1.35, switchedFloor)
       break
     }
     case 'position':
       locateDialog()
       break
+    case 'locopt':
+      if (Object.hasOwn(state.locate, id)) {
+        state.locate[id] = !state.locate[id]
+        save()
+        mapTools()
+        paint()
+        updateShotDialog()
+        $('locateOpts')?.querySelector('[data-act="locopt:' + id + '"]')?.focus()
+      }
+      break
     case 'paste': {
-      const v = parseShot($('shot').value)
+      const v = parseShotDetail($('shot').value)
       if (!v) {
         $('shotHint').textContent =
           '未识别到坐标。请粘贴游戏截图的原文件名，或填写 X, Y, Z。普通 ShareX 截图无法定位。'
         break
       }
       dlg.close()
-      setShotPosition(v, '手动输入')
+      if (trailMode === 'auto') trail = []
+      if (setShotPosition([v.x, v.y, v.z], '手动输入', false, v.q || null, false)) trailMode = 'manual'
       break
     }
     case 'clearpos':
       dlg.close()
       position = null
+      trail = []
+      trailMode = ''
+      trailCutoff = Math.max(lastShot, result?.shot?.time || 0)
       mapTools()
       fit()
       break
@@ -1241,14 +1652,14 @@ function dispatch(a) {
       modal(
         '地图图层',
         Object.entries({
-          labels: '地标名称',
+          labels: '建筑与地标',
           exits: '撤离点',
           tasks: '任务目标',
           danger: '已知危险区',
           switches: '开关位置',
         })
           .map(([k, v]) => btn('layer:' + k, v + icon(state.layers[k] ? 'square-check' : 'square'), 'row'))
-          .join('') + '<p class="muted">选中出口时会保留该标记。过近的图标和文字会在放大后展开。</p>',
+          .join('') + '<p class="muted">选中出口时会保留该标记。主建筑优先显示，放大后逐步展开次级建筑与街道。</p>',
       )
       break
     case 'layer':
@@ -1265,15 +1676,24 @@ function dispatch(a) {
           .map((f, i) =>
             btn('level:' + i, floorNames[f] + icon(i === floor ? 'check' : 'chevron-right'), 'row'),
           )
-          .join('') + '<p>图标表示水平位置，查看目标时请核对所在楼层。</p>',
+          .join('') + '<p>室内房间与商铺名称会随当前楼层切换，查看目标时请核对所在楼层。</p>',
+        '',
+        'map',
       )
       break
-    case 'level':
-      floor = +id
+    case 'level': {
+      const stale = dlg.open && dlg.dataset.map && dlg.dataset.map !== key
       dlg.close()
+      if (stale) break
+      const nextFloor = +id
+      if (!Number.isInteger(nextFloor) || nextFloor < 0 || nextFloor >= floors().length) break
+      floor = nextFloor
+      hideBubble()
       drawBase()
       mapTools()
+      paint()
       break
+    }
     case 'fit':
       fit()
       break
@@ -1490,9 +1910,19 @@ async function sync() {
     const newFolder = result && data.shotConfig?.custom !== result.shotConfig?.custom
     if (newFolder || (lastRaid && !data.raid)) {
       lastShot = 0
+      trailCutoff = 0
       if (!data.raid) lastRaid = ''
+      let changedView = false
       if (position?.automatic) {
         position = null
+        changedView = true
+      }
+      if (trail.length && (newFolder || trailMode === 'auto' || !data.raid)) {
+        trail = []
+        trailMode = ''
+        changedView = true
+      }
+      if (changedView) {
         hideBubble()
         mapTools()
         paint()
@@ -1512,19 +1942,38 @@ async function sync() {
       k = mapKey(raid?.key),
       isFresh = recentRaid(raid)
     if (lastRaid !== raid?.stamp && raid && data.mode === 'pve') {
+      trailCutoff = 0
       if (isFresh && state.follow && k) setMap(k)
-      else if (lastRaid && position) {
+      else if (lastRaid && (position || trail.length)) {
         position = null
+        trail = []
+        trailMode = ''
         mapTools()
         paint()
       }
       lastRaid = raid.stamp
     }
     if (data.shot && data.shot.time > lastShot && key === k && isFresh) {
-      const shot = data.shot
-      lastShot = shot.time
-      setShotPosition([shot.x, shot.y, shot.z], new Date(shot.time).toLocaleTimeString('zh-CN'), true)
-      if (dlg.open && $('shotHint')) $('shotHint').textContent = ''
+      lastShot = data.shot.time
+      const batch = Array.isArray(data.shots) && data.shots.length ? data.shots : [data.shot]
+      const valid = batch.filter((s) => s.time > trailCutoff && inMap([s.x, s.z]))
+      const endpoint = valid.at(-1)
+      if (endpoint) {
+        const useBatch = Array.isArray(data.shots) && data.shots.length > 0
+        if (useBatch) syncTrail(valid)
+        else if (trailMode === 'manual') trail = []
+        trailMode = 'auto'
+        setShotPosition(
+          [endpoint.x, endpoint.y, endpoint.z],
+          new Date(endpoint.time).toLocaleTimeString('zh-CN'),
+          true,
+          endpoint.q || null,
+          useBatch,
+        )
+        if (dlg.open && $('shotHint')) $('shotHint').textContent = ''
+      } else if (data.shot.time > trailCutoff) {
+        toast('坐标超出当前地图，请先核对地图名称。')
+      }
     }
   } catch (err) {
     if (id !== requestId) return

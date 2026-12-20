@@ -106,17 +106,27 @@ export function parseSession(app, notifications) {
   }
   return { events, locations, pve: modes.some((m) => m[1] === 'pve'), lastMode: modes.at(-1) }
 }
+const shotNum = '(-?\\d+(?:[.,]\\d+)?(?:e[+-]?\\d+)?)'
+const shotPattern = new RegExp(
+  `\\d{4}[-.]\\d\\d[-.]\\d\\d(?:\\[\\d\\d-\\d\\d(?:-\\d\\d)?\\]|_\\d\\d-\\d\\d-\\d\\d)_${shotNum},\\s*${shotNum},\\s*${shotNum}_(?:${shotNum},\\s*${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_|\\s|$|\\.(?:png|jpe?g|webp)$))?`,
+  'i',
+)
+const toNum = (n) => Number(n.replace(',', '.'))
+
 export function screenshot(name) {
-  const match =
-    /\d{4}[-.]\d\d[-.]\d\d(?:\[\d\d-\d\d(?:-\d\d)?\]|_\d\d-\d\d-\d\d)_(-?\d+(?:[.,]\d+)?),\s*(-?\d+(?:[.,]\d+)?),\s*(-?\d+(?:[.,]\d+)?)_/i.exec(
-      name,
-    )
+  const match = shotPattern.exec(name)
   if (!match) return null
-  const [x, y, z] = match.slice(1).map((n) => Number(n.replace(',', '.')))
-  return [x, y, z].every(Number.isFinite) ? { x, y, z } : null
+  const [x, y, z] = match.slice(1, 4).map(toNum)
+  if (![x, y, z].every(Number.isFinite)) return null
+  const result = { x, y, z }
+  if (match[4] !== undefined) {
+    const q = match.slice(4, 8).map(toNum)
+    if (q.every(Number.isFinite) && Math.hypot(...q) > 1e-6) result.q = q
+  }
+  return result
 }
-function scanScreenshots(paths) {
-  let shot = null
+function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) {
+  const recent = []
   const shotFolders = paths.map((path) => {
     let state = 'empty'
     function visit(dir) {
@@ -141,14 +151,21 @@ function scanScreenshots(paths) {
         try {
           const time = statSync(join(dir, entry.name)).mtimeMs
           state = 'coordinates'
-          if (!shot || shot.time < time) shot = { ...coords, time }
+          if (time < minTime || time > maxTime) continue
+          // Maintain only the newest 10 shots within the active raid window without sorting all history.
+          if (recent.length < 10 || time > recent[0].time) {
+            let pos = recent.length
+            while (pos > 0 && recent[pos - 1].time > time) pos--
+            recent.splice(pos, 0, { ...coords, time })
+            if (recent.length > 10) recent.shift()
+          }
         } catch {}
       }
     }
     visit(path)
     return { path, state }
   })
-  return { shot, shotFolders }
+  return { shot: recent.at(-1) || null, shots: recent, shotFolders }
 }
 export function monitor({ logs, shots, directories }) {
   const cache = new Map()
@@ -188,29 +205,43 @@ export function monitor({ logs, shots, directories }) {
     const latest = raids.sort((a, b) => a.stamp.localeCompare(b.stamp)).at(-1)
     const raid = mode?.[1] === 'pve' && latest?.stamp >= mode[0] ? latest : undefined
     const selected = directories?.current()
-    let { shot, shotFolders } = scanScreenshots(selected?.shots || shots)
-    if (
-      shot &&
-      (mode?.[1] !== 'pve' ||
-        !raid ||
-        shot.time < Date.parse(raid.stamp.replace(' ', 'T')) ||
-        Date.now() - shot.time > 3600000)
-    )
-      shot = null
+    const now = Date.now()
+    const activeRaid = mode?.[1] === 'pve' && raid
+    const minTime = activeRaid ? Math.max(Date.parse(raid.stamp.replace(' ', 'T')), now - 3600000) : Infinity
+    const maxTime = activeRaid ? now + 60000 : -Infinity
+    const { shot, shots: raidShots, shotFolders } = scanScreenshots(selected?.shots || shots, minTime, maxTime)
     return {
       tasks,
       count,
       unreadable,
       raid,
       shot,
+      shots: raidShots,
       logsFound: existsSync(logs),
       shotsFound: shotFolders.some((f) => f.state !== 'missing' && f.state !== 'unreadable'),
       shotFolders,
       shotConfig: selected?.shotConfig,
       mode: mode?.[1],
+      serverVersion: SERVER_VERSION,
     }
   }
 }
+export const SERVER_VERSION = 2
+
+export function portConflictAction(result) {
+  if (!result || typeof result !== 'object' || !('logsFound' in result)) return { action: 'error' }
+  if (result.serverVersion === SERVER_VERSION) {
+    return { action: 'reuse', message: '塔科夫向导已在运行，正在打开页面：' + url }
+  }
+  return {
+    action: 'stale',
+    message:
+      '检测到旧版塔科夫向导仍在后台占用端口 ' +
+      port +
+      '，请先关闭旧的「Tarkov PvE Guide」窗口后再重新运行启动向导。',
+  }
+}
+
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -315,7 +346,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (e.code === 'EADDRINUSE') {
         try {
           const result = await (await fetch(url + '/api/status')).json()
-          if ('logsFound' in result) return openBrowser()
+          const verdict = portConflictAction(result)
+          if (verdict.action === 'reuse') {
+            console.log(verdict.message)
+            return openBrowser()
+          }
+          if (verdict.action === 'stale') {
+            console.error(verdict.message)
+            process.exitCode = 1
+            return
+          }
         } catch {}
       }
       console.error(e)
