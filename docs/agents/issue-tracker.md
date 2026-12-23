@@ -1,6 +1,6 @@
 # GitHub Issues
 
-使用 `gh` 在 `CertainBy/Tarkov` 管理需求和工单。每次会话首次创建工单前，运行
+使用 `gh` 在 `CertainBy/Tarkov-Guide` 管理需求和工单。每次会话首次创建工单前，运行
 `gh repo view --json nameWithOwner` 核对目标。若结果不符，先向用户确认。
 
 ## 常用操作
@@ -15,7 +15,7 @@
 
 - 创建子工单时加 `--parent <父编号>`。关联已有工单时，运行 `gh issue edit <父编号> --add-sub-issue <子编号>`。
 - 创建时用 `--blocked-by <编号列表>` 声明前置工单。已有工单用 `gh issue edit <编号> --add-blocked-by <前置编号>`。
-- 用 `gh api repos/CertainBy/Tarkov/issues/<编号> --jq .issue_dependencies_summary.blocked_by` 查询未关闭的前置工单数。全部关闭后才可开始。
+- 用 `gh api repos/CertainBy/Tarkov-Guide/issues/<编号> --jq .issue_dependencies_summary.blocked_by` 查询未关闭的前置工单数。全部关闭后才可开始。
 - 若无法使用原生关联，在子工单正文开头写 `Part of #<父编号>` 或 `Blocked by: #<编号>, #<编号>`，并手动核对依赖状态。
 
 ## Pull requests as a triage surface

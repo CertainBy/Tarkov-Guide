@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-需求和工单统一记录在 [CertainBy/Tarkov 的 GitHub Issues](https://github.com/CertainBy/Tarkov/issues)。操作方式见 `docs/agents/issue-tracker.md`。
+需求和工单统一记录在 [CertainBy/Tarkov-Guide 的 GitHub Issues](https://github.com/CertainBy/Tarkov-Guide/issues)。操作方式见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 
