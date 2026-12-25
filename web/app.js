@@ -1,9 +1,18 @@
 import { locations } from './landmarks.js'
-import { guideImageUrl, matchGoalGuides, matchTaskGuide, normalizeTaskGuidesIndex } from './task-guides.js'
+import { deriveGuideImageUrl, guideImageFallbackUrl, collectTaskDetailGuides, matchTaskGuide, normalizeTaskGuidesIndex } from './task-guides.js'
 import { referenceView } from './reference-view.js'
 import { folderControls } from './folder-controls.js'
 import {
-  geometry,
+  FLOOR_NAMES,
+  SELF_LEGEND_SVG,
+  createMapCanvas,
+  ensureTerminalStoryExit,
+  floorLabelList,
+  getMapFloors,
+  getMapLandmarks,
+  goalInfo,
+} from './map-canvas.js'
+import {
   mapKey,
   parseShotDetail,
   headingFromQuaternion,
@@ -125,6 +134,7 @@ const desktopMeta = {
 }
 let desktopPrefs = Object.assign(
   {
+    onlineTaskGuides: false,
     alwaysOnTop: false,
     closeToTray: false,
     hotkeyEnabled: true,
@@ -132,9 +142,18 @@ let desktopPrefs = Object.assign(
     taskLogAutoRefresh: true,
     taskCatalogAutoUpdate: false,
     priceAutoRefresh: true,
+    overlayOpacity: 0.9,
+    overlayClickThrough: false,
+    overlayFollowRaid: true,
+    overlayHotkeyEnabled: true,
+    overlayHotkey: 'Alt+N',
+    overlayLockHotkeyEnabled: true,
+    overlayLockHotkey: 'Alt+L',
   },
   boot?.prefs || {},
 )
+const isOnlineGuidesEnabled = () => Boolean(desktopPrefs.onlineTaskGuides)
+let overlayVisible = Boolean(boot?.overlayVisible)
 let priceStatus = Object.assign(
   {
     enabled: desktopPrefs.priceAutoRefresh !== false,
@@ -155,7 +174,7 @@ let hotkeyStatus = boot?.hotkeyStatus || {
   error: '',
 }
 let updateState = { busy: false, result: null }
-let recordingHotkey = false
+let recordingHotkey = ''
 let hotkeyCaptureHandler = null
 let syncFrozen = false
 let saveError = ''
@@ -244,8 +263,6 @@ let focusExit = -1,
   trail = [],
   trailCutoff = 0,
   trailMode = '',
-  region = null,
-  view = null,
   result = null,
   lastShot = 0,
   lastRaid = '',
@@ -275,53 +292,23 @@ const visibleGoals = () =>
   allTasks()
     .filter((t) => pinned(t) || status(t.id) === 'active')
     .filter((t) => status(t.id) !== 'done')
-const floorNames = {
-  Ground_Level: '地面层',
-  Ground_Floor: '地面层',
-  First_Floor: '一层',
-  Second_Floor: '二层',
-  Third_Floor: '三层',
-  Fourth_Floor: '四层',
-  Fifth_Floor: '五层',
-  Basement: '地下室',
-  Bunkers: '地堡层',
-  Underground_Level: '地下层',
-  lab: '一层',
-  'lab-2': '二层',
-  'lab-b': '技术层',
-  maze: '迷宫',
-  helipad: '停机坪层',
-}
-Object.assign(floorNames, {
-  deck00: '自动控制室',
-  deck01: '下层机舱',
-  deck02: '上层机舱',
-  deck03: '下层燃油泵',
-  deck04: '燃油泵',
-  deck05: '仓储与安保',
-  deck06: '医务室',
-  deck08: '健身房与餐厅',
-  deck09: '下层住舱',
-  deck10: '中层住舱',
-  deck11: '上层住舱',
-  deck12: '军官甲板',
-  deck13: '封锁楼梯',
-  deck14: '驾驶台',
-  deck15: '驾驶台顶层',
-})
-const floors = () => [current().ground, ...current().layers].filter(Boolean)
-const exitName = (e) =>
-  e.name
-    .replace('Nakatani地下室楼梯', 'Nakatani 地下室楼梯')
-    .replace('（合作撤离点）', '')
-    .replace('（载具撤离点）', '')
-    .replace('（信号弹）', '')
-maps.terminal.exits.push({
-  en: 'Story evacuation',
-  name: '剧情撤离船（示意）',
-  side: 'pmc',
-  at: [-340, 335],
-  note: '仅为剧情方向示意，须先完成对应剧情、门禁与排水步骤。以任务提示为准。',
+const floorNames = FLOOR_NAMES
+const floors = () => getMapFloors(current())
+ensureTerminalStoryExit(maps)
+const mapCanvas = createMapCanvas({
+  container: grid,
+  terrainCanvas: $('terrain'),
+  fieldEl: $('field'),
+  baseEl: $('base'),
+  linesEl: $('lines'),
+  markersEl: $('markers'),
+  scaleEl: $('scale'),
+  maps,
+  locations,
+  icon,
+  esc,
+  matchGuide: (quest) => matchTaskGuide(taskGuides, { ...quest, onlineEnabled: isOnlineGuidesEnabled() }),
+  onViewportChange: () => hideBubble(),
 })
 function toast(t) {
   $('toast').hidden = false
@@ -402,7 +389,7 @@ promptDlg.addEventListener('click', (e) => {
   }
 })
 function stopHotkeyCapture() {
-  recordingHotkey = false
+  recordingHotkey = ''
   if (hotkeyCaptureHandler) {
     window.removeEventListener('keydown', hotkeyCaptureHandler, true)
     hotkeyCaptureHandler = null
@@ -423,16 +410,37 @@ function updatePinButton() {
   pinBtn.title = label
   pinBtn.setAttribute('aria-label', label)
 }
+function updateOverlayButton() {
+  const ovBtn = $('toggleOverlay')
+  if (!ovBtn) return
+  const active = Boolean(overlayVisible)
+  ovBtn.innerHTML = icon('picture-in-picture-2', 19)
+  ovBtn.classList.toggle('pinned', active)
+  ovBtn.setAttribute('aria-pressed', String(active))
+  const hk = desktopPrefs?.overlayHotkey || 'Alt+N'
+  const label = active ? '隐藏悬浮地图小窗 (' + hk + ')' : '打开悬浮地图小窗 (' + hk + ')'
+  ovBtn.title = label
+  ovBtn.setAttribute('aria-label', label)
+}
 bridge.onPrefsChanged(({ prefs, hotkeyStatus: nextStatus }) => {
   const prevAuto = desktopPrefs?.taskLogAutoRefresh !== false
   if (prefs) desktopPrefs = Object.assign({}, desktopPrefs, prefs)
   if (nextStatus) hotkeyStatus = nextStatus
   updatePinButton()
+  updateOverlayButton()
   updateTaskManualSyncBar()
+  if (initialized && prefs && Object.hasOwn(prefs, 'onlineTaskGuides')) refreshTaskGuideViews()
   if (dlg.open && $('desktopPrefsBox') && !recordingHotkey) settings()
   if (!prevAuto && desktopPrefs.taskLogAutoRefresh !== false && initialized) {
     void sync({ forceTasks: true })
   }
+})
+bridge.onOverlayStateChanged?.((ov) => {
+  if (typeof ov?.visible === 'boolean') overlayVisible = ov.visible
+  if (typeof ov?.clickThrough === 'boolean') desktopPrefs.overlayClickThrough = ov.clickThrough
+  if (Number.isFinite(ov?.opacity)) desktopPrefs.overlayOpacity = ov.opacity
+  updateOverlayButton()
+  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey) settings()
 })
 function modal(title, html, cls = '', scope = '') {
   stopHotkeyCapture()
@@ -482,6 +490,7 @@ function topbar() {
     nav('market', 'coins', '物品价值', '估价') +
     nav('equipment', 'shield', '弹药与护甲', '装备')
   $('settings').innerHTML = icon('settings', 20)
+  updateOverlayButton()
   updatePinButton()
   $('status').classList.toggle('unsaved', Boolean(saveError))
   $('status').innerHTML = saveError
@@ -642,56 +651,56 @@ function mapList() {
   )
 }
 function mapLandmarks(k = key) {
-  return (locations[k] || []).map((entry, index) => {
-    const [x, z, name, meta] = entry
-    const m = meta && typeof meta === 'object' ? meta : {}
-    return {
-      index,
-      at: [x, z],
-      name,
-      en: m.en || '',
-      tier: m.tier || 1,
-      floors: Array.isArray(m.floors) && m.floors.length ? m.floors : null,
-      alias: Array.isArray(m.alias) ? m.alias : [],
-      note: m.note || '',
-    }
-  })
-}
-function floorLabelList(ids) {
-  return ids ? ids.map((f) => floorNames[f] || f).join(' / ') : ''
+  return getMapLandmarks(locations, k)
 }
 function activeBearing(pos = position) {
   return pos?.heading && state.locate.heading ? bearingLabel(pos.heading.bearing) : null
 }
-function selfPositionSvg(pos) {
-  const showHeading = Boolean(pos?.heading && state.locate.heading)
-  if (showHeading) {
-    const deg = pos.heading.screenDeg.toFixed(1)
-    return (
-      '<svg class="you-svg" aria-hidden="true" width="48" height="48" viewBox="0 0 48 48">' +
-      '<circle cx="24" cy="24" r="14.5" fill="#38a2ff2b"/>' +
-      '<g transform="rotate(' +
-      deg +
-      ' 24 24)">' +
-      '<path d="M24 2.2 L30.2 12.2 L24 9.8 L17.8 12.2 Z" fill="#ffffff" stroke="#154770" stroke-width="1.4" stroke-linejoin="round"/>' +
-      '<path d="M24 4.2 L28.2 10.9 L24 9.2 L19.8 10.9 Z" fill="#68cbff"/>' +
-      '</g>' +
-      '<circle cx="24" cy="24" r="7.4" fill="#2c91f2" stroke="#ffffff" stroke-width="2.4"/>' +
-      '<circle cx="24" cy="24" r="2.4" fill="#ffffff"/>' +
-      '</svg>'
-    )
+function collectMapQuests(targetMap = null) {
+  const list = []
+  for (const t of visibleGoals()) {
+    for (const g of t.goals) {
+      if (checked(t, g) >= g.n) continue
+      for (const [k, a, b, alt] of g.points) {
+        if (targetMap && k !== targetMap) continue
+        list.push({
+          map: k,
+          at: [a, b],
+          alt,
+          taskId: t.id,
+          goalId: g.id,
+          title: t.name,
+          info: goalInfo(g, alt),
+        })
+      }
+    }
   }
-  return (
-    '<svg class="you-svg" aria-hidden="true" width="40" height="40" viewBox="0 0 40 40">' +
-    '<circle class="you-pulse" cx="20" cy="20" r="9"/>' +
-    '<circle cx="20" cy="20" r="13" fill="#38a2ff30"/>' +
-    '<circle cx="20" cy="20" r="7.4" fill="#2c91f2" stroke="#ffffff" stroke-width="2.4"/>' +
-    '<circle cx="20" cy="20" r="2.4" fill="#ffffff"/>' +
-    '</svg>'
-  )
+  return list
 }
-const selfLegendSvg =
-  '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.8" fill="#38a2ff38"/><circle cx="8" cy="8" r="4.2" fill="#2c91f2" stroke="#ffffff" stroke-width="1.6"/></svg>'
+function buildOverlaySnapshot({ explicit = false, focusAt = null, focusZoom = null } = {}) {
+  return {
+    map: key,
+    floor,
+    side,
+    focusExit,
+    position,
+    trail,
+    layers: { ...state.layers },
+    locate: { ...state.locate },
+    quests: collectMapQuests(),
+    explicit,
+    focusAt,
+    focusZoom,
+  }
+}
+let overlaySyncTimer = null
+function scheduleOverlayContextSync() {
+  if (!initialized || typeof bridge.syncOverlayContext !== 'function') return
+  clearTimeout(overlaySyncTimer)
+  overlaySyncTimer = setTimeout(() => {
+    void bridge.syncOverlayContext(buildOverlaySnapshot({ explicit: false })).catch(() => {})
+  }, 60)
+}
 function mapTools() {
   const bearing = activeBearing()
   const xyzText = position?.xyz
@@ -707,9 +716,15 @@ function mapTools() {
           'floating',
         )
       : '') +
+    btn(
+      'send-overlay',
+      icon('picture-in-picture-2', 16) + '发到小窗',
+      'floating send-overlay-btn',
+      '将当前地图、楼层与标记发送到置顶悬浮小窗',
+    ) +
     '</div>' +
     '<div class="compass" style="--angle:' +
-    region.north +
+    mapCanvas.getRegion().north +
     'deg"><span>N</span><svg width="24" height="37" viewBox="0 0 24 38"><path fill="#f6c758" d="M12 1 22 22 12 17 2 22Z"/><path fill="#83928d" d="M12 37 22 22 12 26 2 22Z"/></svg></div>' +
     '<div class="mapright">' +
     tool('fit', 'scan', '适应窗口') +
@@ -725,7 +740,7 @@ function mapTools() {
     (xyzText ? '<output id="xyz" aria-label="截图坐标">' + esc(xyzText) + '</output>' : '')
   $('legend').innerHTML =
     '<span class="blue">' +
-    selfLegendSvg +
+    SELF_LEGEND_SVG +
     '我的位置</span><span class="green">' +
     icon('log-out', 16) +
     '撤离点</span><span class="orange">' +
@@ -735,429 +750,46 @@ function mapTools() {
     '危险区</span>'
 }
 
-let renderId = 0,
-  imageUrl
-async function drawBase() {
-  const m = current(),
-    seq = ++renderId
-  const image = new Image()
-  image.alt = m.name + ' · ' + floorNames[floors()[floor]]
-  image.draggable = false
-  if (m.ground) {
-    const raw = await (await fetch('maps/' + key + '.svg')).text()
-    if (seq !== renderId) return
-    const doc = new DOMParser().parseFromString(raw, 'image/svg+xml'),
-      svg = doc.documentElement
-    const style = doc.createElementNS(svg.namespaceURI, 'style')
-    const hide = m.layers
-      .filter((s) => s !== floors()[floor])
-      .map((s) => '#' + s + '{display:none!important}')
-      .join('')
-    style.textContent =
-      hide +
-      (floor ? '#' + m.ground + ', [data-keep-with-group]{opacity:.33}' : '') +
-      '.cement{fill:#68736e}.tarmac{fill:#48534f}.land{fill:#384e44}.trees{fill:#293e36}.building{fill:#182421;stroke:#87948a;stroke-width:.65}.floor{fill:#49544f}.locked{fill:#2c3735}.rock{fill:#8e8b76}.water{fill:#263f4b}.gravel{fill:#847052}.road_tarmac{stroke:#79817a}.danger{fill:#d75e48;stroke:#de7159;fill-opacity:.3}.stairs{fill:#b18e45}.powerline{stroke:#978953}.fence{stroke:#a7afa3}.map_border{stroke:#18201d}' +
-      (!state.layers.danger ? '.danger,#Danger,#Mines{display:none!important}' : '')
-    svg.append(style)
-    svg.setAttribute('width', '100%')
-    svg.setAttribute('height', '100%')
-    svg.setAttribute('preserveAspectRatio', 'none')
-    if (imageUrl) URL.revokeObjectURL(imageUrl)
-    imageUrl = URL.createObjectURL(
-      new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }),
-    )
-    image.src = imageUrl
-  } else image.src = 'maps/' + floors()[floor] + '.webp'
-  $('base').replaceChildren(image)
-  image.className = region.turn ? 'turn' : ''
+function drawBase() {
+  void mapCanvas.drawBase(state.layers.danger)
 }
 function contours() {
-  const canvas = $('terrain'),
-    w = (canvas.width = grid.clientWidth),
-    h = (canvas.height = grid.clientHeight)
-  const ctx = canvas.getContext('2d')
-  const height = (x, y) =>
-    Math.sin(x / 107 + y / 168) * 52 +
-    Math.cos(y / 81 - x / 170) * 26 +
-    Math.sin(x / 46 + Math.cos(y / 33)) * 5 +
-    Math.cos(y / 41 + x / 56) * 7 +
-    Math.sin(x / 17 - y / 23) * 1.4
-  ctx.strokeStyle = '#acbdae16'
-  ctx.lineWidth = 0.8
-  ctx.beginPath()
-  const s = 8
-  for (let y = 0; y < h; y += s)
-    for (let x = 0; x < w; x += s) {
-      const p = [
-          [x, y],
-          [x + s, y],
-          [x + s, y + s],
-          [x, y + s],
-        ],
-        v = p.map((t) => height(...t))
-      for (let l = Math.ceil(Math.min(...v) / 6) * 6; l <= Math.max(...v); l += 6) {
-        let first = true
-        for (let i = 0; i < 4; i++) {
-          const j = (i + 1) % 4
-          if (v[i] < l === v[j] < l) continue
-          const t = (l - v[i]) / (v[j] - v[i])
-          ctx[first ? 'moveTo' : 'lineTo'](
-            p[i][0] + t * (p[j][0] - p[i][0]),
-            p[i][1] + t * (p[j][1] - p[i][1]),
-          )
-          first = !first
-        }
-      }
-    }
-  ctx.stroke()
+  mapCanvas.drawContours()
 }
 function fit() {
-  const { w, h } = region
-  const width = grid.clientWidth,
-    height = grid.clientHeight
-  const ratio = key === 'icebreaker' ? 0.96 : key === 'the-lab' ? 1.05 : 0.92
-  const s = Math.max(0.1, Math.min((width - 30) / w, (height - 54) / h) * ratio)
-  view = { x: (width - s * w) / 2, y: (height - s * h) / 2, s, initial: s }
-  paint()
+  mapCanvas.fit(currentCanvasSnapshot())
 }
 function screen(p) {
-  const [x, y] = region.point(p)
-  return [view.x + x * view.s, view.y + y * view.s]
+  return mapCanvas.screen(p)
 }
 function zoom(rate, x = grid.clientWidth / 2, y = grid.clientHeight / 2) {
-  const r = Math.max(view.initial * 0.55, Math.min(view.initial * 9, view.s * rate)) / view.s
-  view.x = x - (x - view.x) * r
-  view.y = y - (y - view.y) * r
-  view.s *= r
-  hideBubble()
-  paint()
+  mapCanvas.zoom(rate, x, y)
 }
 function center(p, amount = 1.55) {
-  const [a, b] = region.point(p)
-  view.s = Math.max(view.s, view.initial * amount)
-  view.x = grid.clientWidth / 2 - a * view.s
-  view.y = grid.clientHeight / 2 - b * view.s
-  paint()
+  mapCanvas.center(p, amount, currentCanvasSnapshot())
 }
-const pointList = (ps) => ps.map((p) => region.point(p).join(',')).join(' ')
-function labelHalfSize(text, tier) {
-  let units = 0
-  for (const ch of text) units += ch.charCodeAt(0) > 255 ? 1 : 0.62
-  const font = tier === 1 ? 13 : tier === 2 ? 11.5 : 11
-  return [Math.max(18, (units * font) / 2 + 5), tier === 1 ? 10 : 8.5]
+function currentCanvasSnapshot() {
+  return {
+    layers: state.layers,
+    locate: state.locate,
+    side,
+    focusExit,
+    position,
+    trail,
+    quests: collectMapQuests(key),
+  }
 }
-let marks = []
 function paint() {
-  if (!view) return
-  const { s, x, y } = view,
-    { w, h } = region
-  const m = current(),
-    field = $('field')
-  field.style.cssText =
-    'width:' +
-    w * s +
-    'px;height:' +
-    h * s +
-    'px;transform:translate(' +
-    x +
-    'px,' +
-    y +
-    'px);--iw:' +
-    h * s +
-    'px;--ih:' +
-    w * s +
-    'px'
-  const lines = $('lines')
-  lines.setAttribute('viewBox', '0 0 ' + w + ' ' + h)
-  let svg =
-    '<defs><pattern id="stripes" patternUnits="userSpaceOnUse" width="' +
-    8 / s +
-    '" height="' +
-    8 / s +
-    '" patternTransform="rotate(40)"><path d="M0 0V' +
-    8 / s +
-    '" stroke="#fa7858" stroke-width="' +
-    3 / s +
-    '"/></pattern></defs>'
-  if (state.layers.danger)
-    for (const [, p] of m.hazards) {
-      svg +=
-        '<polygon points="' +
-        pointList(p) +
-        '" fill="url(#stripes)" opacity=".5" stroke="#f77157" stroke-width="' +
-        1.25 / s +
-        '"/>'
-    }
-  if (state.locate.trail && trail.length > 1) {
-    const pts = trail.map((t) => region.point(t.at))
-    const segCount = pts.length - 1
-    for (let i = 1; i < pts.length; i++) {
-      const ratio = i / segCount
-      const opacity = (0.28 + 0.64 * ratio).toFixed(2)
-      const strokeW = ((1.7 + 1.1 * ratio) / s).toFixed(3)
-      const dash = (6 / s).toFixed(3) + ' ' + (4 / s).toFixed(3)
-      const [x1, y1] = pts[i - 1],
-        [x2, y2] = pts[i]
-      svg +=
-        '<line class="trail-seg" x1="' +
-        x1 +
-        '" y1="' +
-        y1 +
-        '" x2="' +
-        x2 +
-        '" y2="' +
-        y2 +
-        '" stroke="#5cb8ff" stroke-opacity="' +
-        opacity +
-        '" stroke-width="' +
-        strokeW +
-        '" stroke-dasharray="' +
-        dash +
-        '" stroke-linecap="round"/>'
-    }
-    for (let i = 0; i < pts.length - 1; i++) {
-      const ratio = (i + 1) / pts.length
-      const opacity = (0.32 + 0.56 * ratio).toFixed(2)
-      const [px, py] = pts[i]
-      svg +=
-        '<circle class="trail-dot" cx="' +
-        px +
-        '" cy="' +
-        py +
-        '" r="' +
-        (3.6 / s).toFixed(3) +
-        '" fill="#5cb8ff" fill-opacity="' +
-        opacity +
-        '" stroke="#0e1921" stroke-opacity="' +
-        opacity +
-        '" stroke-width="' +
-        (1.3 / s).toFixed(3) +
-        '"/>'
-    }
-  }
-  lines.innerHTML = svg
-  marks = []
-  const occupied = []
-  const collides = (cx, cy, hw, hh) =>
-    occupied.some(([u, v, ow, oh]) => Math.abs(u - cx) < ow + hw && Math.abs(v - cy) < oh + hh)
-  function pushMark({ at, a, b, body, action, cls, title, sub = '', info = '', attrs = '', quest }) {
-    const style = 'left:' + a + 'px;top:' + b + 'px'
-    const id = marks.length
-    if (quest && matchTaskGuide(taskGuides, quest)) {
-      cls += ' has-guide'
-      attrs += ' data-has-guide="1"'
-    }
-    marks.push({
-      at,
-      quest,
-      action,
-      title,
-      sub,
-      info,
-      a,
-      b,
-      html:
-        '<button class="marker ' +
-        cls +
-        '" style="' +
-        style +
-        '" data-mark="' +
-        id +
-        '"' +
-        attrs +
-        ' title="' +
-        esc(title) +
-        '" aria-label="' +
-        esc(title) +
-        '">' +
-        body +
-        '</button>',
-    })
-  }
-  function markIcon(at, body, action, cls, title, info, extra = {}) {
-    const [a, b] = screen(at)
-    if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
-    occupied.push([a, b, extra.hw || 15, extra.hh || 15])
-    pushMark({ at, a, b, body, action, cls, title, info, sub: extra.sub, attrs: extra.attrs, quest: extra.quest })
-  }
-  if (position) {
-    const bearing = activeBearing()
-    const hasHeading = Boolean(bearing)
-    const desc = bearing ? position.desc + ' · 朝向 ' + bearing.text : position.desc
-    const sub = hasHeading
-      ? '截图视角朝向 · ' + bearing.text
-      : position.automatic || position.xyz
-        ? '截图坐标（无朝向数据）'
-        : '手选参考位置'
-    const attrs =
-      ' data-mode="' +
-      (hasHeading ? 'heading' : 'dot') +
-      '"' +
-      (hasHeading ? ' data-angle="' + Math.round(position.heading.screenDeg) + '"' : '')
-    markIcon(position.at, selfPositionSvg(position), 'position', 'you ' + (hasHeading ? 'directed' : 'pulse'), position.name, desc, {
-      hw: 18,
-      hh: 18,
-      sub,
-      attrs,
-    })
-  }
-  const target = focusExit
-  const seen = [],
-    visibleExits = []
-  if (state.layers.exits || target >= 0)
-    m.exits
-      .map((e, i) => [e, i])
-      .sort((a, b) => Number(b[1] === target) - Number(a[1] === target))
-      .forEach(([e, i]) => {
-        if (i !== target && (!state.layers.exits || (e.side !== 'shared' && e.side !== side))) return
-        const [a, b] = screen(e.at)
-        if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
-        if (i !== target && seen.some((pt) => Math.hypot(a - pt[0], b - pt[1]) < 25)) return
-        seen.push([a, b])
-        const selected = i === target
-        const special = /车|合作|信号弹|秘密|钥匙|冰镐|背包|绿色|电梯|开关|闸|警报|列车|剧情|暗号/.test(
-          e.note,
-        )
-        let text = exitName(e)
-        if (text.length > 15) text = text.replace('地下室楼梯', '地下室')
-        const half = 8 + text.length * 5.8
-        const align = a < 95 ? 'L' : a > grid.clientWidth - 110 ? 'R' : ''
-        const alignCls = align ? 'align' + align + ' ' : ''
-        const labelX = align === 'L' ? a - 14 + half : align === 'R' ? a + 14 - half : a
-        occupied.push([a, b, selected ? 18 : 14, selected ? 18 : 14])
-        const entry = { e, i, a, b, selected, special, text, half, alignCls, labelX }
-        if (selected) {
-          const above = b > grid.clientHeight - 90 || b < grid.clientHeight * 0.45
-          const labelY = b + (above ? -34 : 34)
-          occupied.push([labelX, labelY, half, 12])
-          pushMark({
-            at: e.at,
-            a,
-            b,
-            body: icon('log-out', 19) + '<span>' + esc(text) + '</span>',
-            action: 'exit:' + i,
-            cls:
-              'extract destination ' +
-              (special ? 'special ' : '') +
-              (above ? 'above ' : '') +
-              alignCls,
-            title: e.name,
-            sub: e.en,
-            info: e.note,
-          })
-        } else {
-          visibleExits.push(entry)
-        }
-      })
-  if (state.layers.tasks)
-    for (const t of visibleGoals())
-      for (const g of t.goals) {
-        if (checked(t, g) >= g.n) continue
-        g.points.forEach(([k, a, b, alt]) => {
-          if (k === key)
-            markIcon(
-              [a, b],
-              icon('flag', 15),
-              'detail:' + t.id,
-              'quest',
-              t.name,
-              goalInfo(g, alt),
-              { hw: 14, hh: 14, quest: { taskId: t.id, goalId: g.id, map: key, point: [a, b, alt] } },
-            )
-        })
-      }
-  if (state.layers.switches)
-    for (const [name, at] of m.switches)
-      markIcon(at, icon('settings-2', 15), '', 'switch', name, '对照所在楼层找到开关。', { hw: 14, hh: 14 })
-
-  const curFloor = floors()[floor]
-  const zoomRatio = s / view.initial
-  const floorLandmarks = state.layers.labels
-    ? mapLandmarks(key).filter((l) => !l.floors || l.floors.includes(curFloor))
-    : []
-  const placeLandmark = (l, offsets) => {
-    const [a, b] = screen(l.at)
-    if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
-    const [hw, hh] = labelHalfSize(l.name, l.tier)
-    for (const dy of offsets) {
-      const py = b + dy
-      if (py < 12 || py > grid.clientHeight - 12) continue
-      if (collides(a, py, hw, hh)) continue
-      occupied.push([a, py, hw, hh])
-      const floorHint = l.floors ? floorLabelList(l.floors) : ''
-      const subParts = [l.en, floorHint].filter(Boolean)
-      const info = l.note ? l.note + ' · 可将这里标为当前位置。' : '将这里标为你的当前位置。'
-      pushMark({
-        at: l.at,
-        a,
-        b: py,
-        body: esc(l.name),
-        action: 'land:' + l.index,
-        cls: 'label tier-' + l.tier,
-        title: l.name,
-        sub: subParts.join(' · '),
-        info,
-        attrs: ' data-tier="' + l.tier + '"',
-      })
-      return
-    }
-  }
-  // 1. Place Tier-1 primary buildings BEFORE non-selected extract text pills so key buildings stay visible.
-  for (const l of floorLandmarks) {
-    if (l.tier === 1) placeLandmark(l, [0, -18, 18, -32, 32])
-  }
-  // 2. Place non-selected extract markers & labels, flipping above/below to dodge Tier-1 building names.
-  for (const { e, i, a, b, special, text, half, alignCls, labelX } of visibleExits) {
-    const preferAbove = b > grid.clientHeight - 90
-    const order = preferAbove ? [true, false] : [false, true]
-    let above = preferAbove,
-      hide = true
-    for (const tryAbove of order) {
-      const labelY = b + (tryAbove ? -30 : 30)
-      if (labelY < 16 || labelY > grid.clientHeight - 16) continue
-      if (!collides(labelX, labelY, half, 11)) {
-        above = tryAbove
-        hide = false
-        occupied.push([labelX, labelY, half, 11])
-        break
-      }
-    }
-    pushMark({
-      at: e.at,
-      a,
-      b,
-      body: icon('log-out', 16) + '<span>' + esc(text) + '</span>',
-      action: 'exit:' + i,
-      cls:
-        'extract ' +
-        (special ? 'special ' : '') +
-        (hide ? 'compact ' : '') +
-        (above ? 'above ' : '') +
-        alignCls,
-      title: e.name,
-      sub: e.en,
-      info: e.note,
-    })
-  }
-  // 3. Progressively reveal Tier-2 secondary buildings/shops/rooms and Tier-3 streets as the player zooms in.
-  const isIndoorLayer = floor > 0 || key === 'the-lab' || key === 'factory'
-  const showTier2 = zoomRatio >= (isIndoorLayer ? 0.98 : 1.15)
-  const showTier3 = zoomRatio >= 1.15
-  if (showTier2) {
-    for (const l of floorLandmarks) {
-      if (l.tier === 2) placeLandmark(l, [0, -15, 15])
-    }
-  }
-  if (showTier3) {
-    for (const l of floorLandmarks) {
-      if (l.tier === 3) placeLandmark(l, [0])
-    }
-  }
-  $('markers').innerHTML = marks.map((o) => o.html).join('')
-  const scale = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].filter((n) => s * n < 100).at(-1) || 1
-  $('scale').innerHTML = '<i style="width:' + s * scale + 'px"></i>' + scale + ' m'
+  mapCanvas.paint(currentCanvasSnapshot())
 }
-const goalInfo = (goal, alt) => goal.name + (Number.isFinite(alt) ? ' · 高度 ' + alt + ' m' : '')
+function refreshTaskGuideViews() {
+  paint()
+  if (bubbleQuest) showBubble(bubbleQuest)
+  if (dlg.open && $('taskstate')) {
+    if (document.activeElement === $('note')) detailNeedsRefresh = true
+    else detail(expanded, true)
+  } else if (dlg.open && $('desktopPrefsBox')) settings()
+}
 let bubbleQuest = null
 function hideBubble() {
   bubbleQuest = null
@@ -1166,7 +798,7 @@ function hideBubble() {
 function showBubble(o) {
   const box = $('bubble')
   bubbleQuest = o.quest ? o : null
-  const entry = o.quest && matchTaskGuide(taskGuides, o.quest)?.entry
+  const entry = o.quest && matchTaskGuide(taskGuides, { ...o.quest, onlineEnabled: isOnlineGuidesEnabled() })?.entry
   const subtitle = (entry && [entry.title, entry.floorHint].filter(Boolean).join(' · ')) || o.sub
   box.classList.toggle('has-guide', Boolean(entry))
   box.hidden = false
@@ -1213,46 +845,69 @@ function wikiButton(t, label) {
   if (parsed.username || parsed.password) return ''
   return btn('ext', icon('external-link', 14) + label, 'textlink', '', ' data-url="' + esc(url) + '"')
 }
-function guideImage(image, alt) {
-  return `<img class="guide-image" src="${guideImageUrl(image.src)}" alt="${esc(image.caption || alt)}">
-    <span class="guide-unavailable" hidden>实景图暂不可用</span>`
+function guideImageMarkup(image, alt, { variant = 'thumb', lazy = true, wikiUrl = '', actions = true } = {}) {
+  const primaryUrl = deriveGuideImageUrl(image, { variant, onlineEnabled: isOnlineGuidesEnabled() })
+  const fallbackUrl = guideImageFallbackUrl(image, { onlineEnabled: isOnlineGuidesEnabled() })
+  return `<div class="guide-media is-loading"><span class="guide-skeleton" aria-hidden="true">加载中…</span><img class="guide-image" src="${esc(primaryUrl)}" data-primary-url="${esc(primaryUrl)}" data-fallback-url="${esc(fallbackUrl)}" alt="${esc(image.caption || alt)}" decoding="async" referrerpolicy="no-referrer" ${lazy ? 'loading="lazy"' : ''}><div class="guide-error-box" hidden><span class="guide-unavailable">图片加载失败</span>${actions ? '<div class="guide-error-actions"><button type="button" class="guide-retry-btn" data-act="retry-guide-img">重试</button>' + (wikiUrl ? '<button type="button" class="guide-wiki-btn" data-act="ext" data-url="' + esc(wikiUrl) + '">查看 Wiki</button>' : '') + '</div>' : ''}</div></div>`
 }
-// Image errors do not bubble. Capture them here to work under the strict CSP.
+document.addEventListener('load', (e) => {
+  const img = e.target
+  if (!img.matches?.('img.guide-image')) return
+  const media = img.closest('.guide-media')
+  media?.classList.remove('is-loading')
+  media?.classList.add('is-loaded')
+  const errorBox = media?.querySelector('.guide-error-box')
+  if (errorBox) errorBox.hidden = true
+}, true)
 document.addEventListener('error', (e) => {
-  if (!e.target.matches?.('img.guide-image')) return
-  e.target.hidden = true
-  e.target.nextElementSibling.hidden = false
+  const img = e.target
+  if (!img.matches?.('img.guide-image')) return
+  if (img.dataset.fallbackUrl && !img.dataset.triedFallback) {
+    img.dataset.triedFallback = '1'
+    img.src = img.dataset.fallbackUrl
+    return
+  }
+  img.hidden = true
+  const media = img.closest('.guide-media')
+  media?.classList.remove('is-loading')
+  media?.classList.add('is-failed')
+  const errorBox = media?.querySelector('.guide-error-box')
+  if (errorBox) errorBox.hidden = false
 }, true)
 
 function bubblePreview(entry) {
   const count = entry.images.length
-  return `<button class="bubble-guide-thumb" data-act="open-guide" aria-label="放大查看实景图">
-      ${guideImage(entry.images[0], entry.title || '点位实景图')}
-      <span class="guide-badge">${count > 1 ? '1 / ' + count : '实景图'} ${icon('expand', 14)}</span>
-    </button>
-    ${entry.summary ? '<p>' + esc(entry.summary) + '</p>' : ''}
-    ${entry.tips ? '<p class="guide-tips">' + icon('lightbulb', 14) + ' ' + esc(entry.tips) + '</p>' : ''}`
+  return `<div class="bubble-guide-box"><div class="guide-card-media">${guideImageMarkup(entry.images[0], entry.title || '点位实景图', { wikiUrl: task(bubbleQuest?.quest?.taskId)?.wikiLink || '' })}<button type="button" class="guide-open-btn" data-act="open-guide" aria-label="放大查看实景图"><span class="guide-badge">${count > 1 ? '1 / ' + count : '实景图'} ${icon('expand', 14)}</span></button></div></div>` +
+    (entry.summary ? '<p>' + esc(entry.summary) + '</p>' : '') +
+    (entry.tips ? '<p class="guide-tips">' + icon('lightbulb', 14) + ' ' + esc(entry.tips) + '</p>' : '')
 }
 
-function goalGuides(t, g) {
-  return matchGoalGuides(taskGuides, { taskId: t.id, goalId: g.id, points: g.points })
+function renderGuideCards(slides, scope, goalId = '', wikiUrl = '') {
+  const layout = slides.length === 1 ? 'single' : 'multi'
+  return `<div class="goal-guides ${layout}">${slides.map(({ entry, image }, i) => `<figure class="guide-card"><div class="guide-card-media">${guideImageMarkup(image, entry.title || '任务实景图', { wikiUrl })}<button type="button" class="guide-open-btn" data-act="open-guide" data-guide-scope="${scope}" ${goalId ? 'data-goal-id="' + esc(goalId) + '"' : ''} data-slide-index="${i}" aria-label="打开第 ${i + 1} 张实景图"><span class="guide-badge">${i + 1} ${icon('expand', 14)}</span></button></div><figcaption class="guide-card-caption">${esc(image.caption || entry.title || '任务实景图')}</figcaption></figure>`).join('')}</div>`
 }
 let slides = []
 let slideIndex = 0
+let lightboxReturnFocus = null
+let lightboxTask = null
+const expandedDoneGoals = new Set()
 function openGuide(trigger) {
-  let t, entries
+  let t, entries, startIndex = Number(trigger.dataset.slideIndex) || 0
   if (trigger.closest('#bubble')) {
     const quest = bubbleQuest?.quest
-    const match = quest && matchTaskGuide(taskGuides, quest)
+    const match = quest && matchTaskGuide(taskGuides, { ...quest, onlineEnabled: isOnlineGuidesEnabled() })
     if (!match) return
     t = task(quest.taskId)
     entries = [match.entry]
+    startIndex = 0
   } else {
     t = task(expanded)
-    const goal = resolveGoal(t, +trigger.dataset.goalIndex, trigger.dataset.goalId)
-    if (!goal) return
-    entries = goalGuides(t, goal)
+    const detailGuides = collectTaskDetailGuides(taskGuides, t, { onlineEnabled: isOnlineGuidesEnabled() })
+    if (trigger.dataset.guideScope === 'task') entries = detailGuides.taskLevel
+    else entries = detailGuides.byGoalId.get(trigger.dataset.goalId) || []
   }
+  lightboxReturnFocus = trigger
+  lightboxTask = t
   slides = entries.flatMap((entry) => entry.images.map((image) => ({ entry, image })))
   if (!slides.length) return
   const multiple = slides.length > 1
@@ -1274,11 +929,11 @@ function openGuide(trigger) {
       <div id="lbDetails" aria-live="polite"></div>
       ${wikiButton(t, '查看 Wiki')}
     </div>
-    ${multiple ? `<div class="lb-thumbs">${slides.map(({ image, entry }, i) =>
+      ${multiple ? `<div class="lb-thumbs">${slides.map(({ image, entry }, i) =>
       `<button data-lb-idx="${i}" aria-label="第 ${i + 1} 张 · ${esc(image.caption || entry.title)}">
-        ${guideImage(image, entry.title)}
+        ${guideImageMarkup(image, entry.title, { actions: false })}
       </button>`).join('')}</div>` : ''}`
-  showSlide(0)
+  showSlide(startIndex)
   lightbox.showModal()
 }
 function showSlide(index) {
@@ -1287,7 +942,7 @@ function showSlide(index) {
   $('lbTitle').textContent = entry.title || '点位实景图'
   $('lbFloor').textContent = entry.floorHint
   $('lbPage').textContent = slideIndex + 1 + ' / ' + slides.length
-  $('lbImage').innerHTML = guideImage(image, entry.title || '点位实景图')
+  $('lbImage').innerHTML = guideImageMarkup(image, entry.title || '点位实景图', { variant: 'full', lazy: false, wikiUrl: lightboxTask?.wikiLink || '' })
   $('lbDetails').innerHTML =
     (image.caption ? '<strong>' + esc(image.caption) + '</strong>' : '') +
     (entry.summary ? '<p>' + esc(entry.summary) + '</p>' : '') +
@@ -1315,11 +970,13 @@ lightbox.addEventListener('cancel', (e) => {
 lightbox.addEventListener('close', () => {
   if (lightbox.open) return
   slides = []
+  lightboxTask = null
   lightbox.replaceChildren()
+  lightboxReturnFocus?.focus?.()
+  lightboxReturnFocus = null
 })
 function inMap(at) {
-  const [a, b] = region.point(at)
-  return a >= 0 && b >= 0 && a <= region.w && b <= region.h
+  return mapCanvas.inMap(at)
 }
 function setMap(k, persist = true) {
   key = k
@@ -1332,13 +989,12 @@ function setMap(k, persist = true) {
   trailMode = ''
   focusExit = -1
   side = 'pmc'
-  region = geometry(k, current())
   if (dlg.open && dlg.dataset.scope === 'map') dlg.close()
   hideBubble()
-  drawBase()
+  mapCanvas.setMap(k, { floorIndex: 0, fitView: true, snapshot: currentCanvasSnapshot() })
   mapTools()
   left()
-  fit()
+  scheduleOverlayContextSync()
 }
 function pushTrail(at, time = Date.now()) {
   const prev = trail.at(-1)
@@ -1394,14 +1050,16 @@ function setShotPosition([x, y, z], source, automatic = false, q = null, fromBat
     const targetFloor = matchFloor(current(), floors(), x, y, z)
     if (targetFloor >= 0 && targetFloor !== floor) {
       floor = targetFloor
-      drawBase()
+      mapCanvas.setFloor(targetFloor)
       switchedFloor = '已切至「' + (floorNames[floors()[floor]] || floors()[floor]) + '」'
     }
   }
   if (!fromBatch) pushTrail(at)
-  const heading = q ? headingFromQuaternion(region, q) : null
+  const heading = q ? headingFromQuaternion(mapCanvas.getRegion(), q) : null
   const xyz = 'X ' + x + '   Y ' + y + '   Z ' + z
-  return setPosition(at, '截图位置', source + ' · ' + xyz, xyz, automatic, heading, 1.35, switchedFloor)
+  const ok = setPosition(at, '截图位置', source + ' · ' + xyz, xyz, automatic, heading, 1.35, switchedFloor)
+  if (ok) scheduleOverlayContextSync()
+  return ok
 }
 function renderLandmarkResults(term = '') {
   const box = $('landResults')
@@ -1900,6 +1558,7 @@ function neededKeys(t) {
 function detail(id, keep = false) {
   const t = task(id)
   if (!t) return
+  const detailGuides = collectTaskDetailGuides(taskGuides, t, { onlineEnabled: isOnlineGuidesEnabled() })
   expanded = id
   detailNeedsRefresh = false
   const old = keep ? $('inside')?.scrollTop : 0,
@@ -1939,9 +1598,15 @@ function detail(id, keep = false) {
         .map((g, i) => {
           const val = checked(t, g),
             full = val >= g.n
-          const dots = [...new Set(g.points.map((a) => a[0]))]
+          const dots = [...new Set((g.points || []).map((a) => a[0]))]
           const goalAttr = ' data-goal-id="' + esc(g.id) + '"'
-          const imageCount = goalGuides(t, g).reduce((sum, entry) => sum + entry.images.length, 0)
+          const entries = detailGuides.byGoalId.get(g.id) || []
+          const goalSlides = entries.flatMap((entry) => entry.images.map((image) => ({ entry, image })))
+          const guideMarkup = goalSlides.length
+            ? checked(t, g) >= g.n && !expandedDoneGoals.has(`${t.id}:${g.id}`)
+              ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}">展开实景图（${goalSlides.length} 张）</button>`
+              : renderGuideCards(goalSlides, 'goal', g.id, t.wikiLink || '') + (checked(t, g) >= g.n ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}">收起实景图（${goalSlides.length} 张）</button>` : '')
+            : ''
           return (
             '<div class="goal"><div>' +
             btn(
@@ -1982,15 +1647,13 @@ function detail(id, keep = false) {
                 ),
               )
               .join('') +
-            (imageCount
-              ? btn('open-guide', icon('image', 14) + '实景图 (' + imageCount + ')', 'textlink', '',
-                  goalAttr + ' data-goal-index="' + i + '"')
-              : '') +
+            guideMarkup +
             '</div>'
           )
         })
         .join('') +
       (t.goals.length ? '' : '<p class="muted">此任务暂时没有小目标，可在笔记里补充。</p>') +
+      (detailGuides.taskLevel.length ? '<section class="task-level-guides"><h3>任务实景参考（共 ' + detailGuides.taskLevel.reduce((sum, entry) => sum + entry.images.length, 0) + ' 张）</h3>' + renderGuideCards(detailGuides.taskLevel.flatMap((entry) => entry.images.map((image) => ({ entry, image }))), 'task', '', t.wikiLink || '') + '</section>' : '') +
       (t.needs?.length
         ? '<h3>已知前置</h3>' +
           t.needs
@@ -2018,6 +1681,7 @@ function detail(id, keep = false) {
       ) +
       '</div>' +
       (t.custom ? btn('removetask', '删除自建任务', 'textlink red') : ''),
+    detailGuides.hasAny ? 'wide task-detail-modal' : '',
   )
   $('note').oninput = (e) => {
     manual(id).note = e.target.value
@@ -2036,6 +1700,7 @@ function renderApp() {
   left()
   paint()
   topbar()
+  scheduleOverlayContextSync()
 }
 function refresh() {
   save()
@@ -2147,18 +1812,57 @@ function eventToAccelerator(e) {
   if (!mods.length && !isFn) return null
   return [...mods, keyToken].join('+')
 }
-function startHotkeyCapture() {
+const HOTKEY_SLOTS = {
+  main: {
+    prefKey: 'hotkey',
+    enabledKey: 'hotkeyEnabled',
+    defaultKey: 'Alt+M',
+    hintId: 'hotkeyHint',
+    action: 'hotkey-record',
+    label: '主窗口显隐',
+  },
+  overlay: {
+    prefKey: 'overlayHotkey',
+    enabledKey: 'overlayHotkeyEnabled',
+    defaultKey: 'Alt+N',
+    hintId: 'overlayHotkeyHint',
+    action: 'hotkey-record:overlay',
+    label: '悬浮小窗显隐',
+  },
+  overlayLock: {
+    prefKey: 'overlayLockHotkey',
+    enabledKey: 'overlayLockHotkeyEnabled',
+    defaultKey: 'Alt+L',
+    hintId: 'overlayLockHotkeyHint',
+    action: 'hotkey-record:overlayLock',
+    label: '悬浮小窗穿透切换',
+  },
+}
+function hotkeySlotStatus(slot) {
+  const cfg = HOTKEY_SLOTS[slot]
+  const entry = hotkeyStatus?.[slot] || (slot === 'main' ? hotkeyStatus : null)
+  const enabled = Boolean(desktopPrefs[cfg.enabledKey])
+  const accel = desktopPrefs[cfg.prefKey] || cfg.defaultKey
+  if (!enabled) return { cls: 'muted', text: cfg.label + '快捷键已关闭。' }
+  if (entry?.registered) return { cls: 'green', text: '已生效：按 ' + accel + ' 可随时切换' + cfg.label + '。' }
+  return {
+    cls: 'red',
+    text: entry?.error || '快捷键 ' + accel + ' 注册失败，请更换组合键。',
+  }
+}
+function startHotkeyCapture(slot = 'main') {
+  const cfg = HOTKEY_SLOTS[slot] || HOTKEY_SLOTS.main
   stopHotkeyCapture()
-  recordingHotkey = true
-  const statusEl = $('hotkeyHint')
-  const recBtn = document.querySelector('[data-act="hotkey-record"]')
+  recordingHotkey = slot
+  const statusEl = $(cfg.hintId)
+  const recBtn = document.querySelector('[data-act="' + cfg.action + '"]')
   if (recBtn) {
     recBtn.classList.add('hotkey-recording')
     recBtn.textContent = '请按下新快捷键（Esc 取消）'
   }
   if (statusEl) {
     statusEl.className = 'muted'
-    statusEl.textContent = '请按下组合键（如 Alt+M、Ctrl+Shift+M）或 F1-F12 功能键…'
+    statusEl.textContent = '请按下组合键（如 ' + cfg.defaultKey + '、Ctrl+Shift+M）或 F1-F12 功能键…'
   }
   hotkeyCaptureHandler = async (e) => {
     e.preventDefault()
@@ -2171,13 +1875,13 @@ function startHotkeyCapture() {
     const accel = eventToAccelerator(e)
     if (!accel) return
     stopHotkeyCapture()
-    const res = await bridge.updatePrefs({ hotkey: accel, hotkeyEnabled: true })
+    const res = await bridge.updatePrefs({ [cfg.prefKey]: accel, [cfg.enabledKey]: true })
     if (res?.prefs) desktopPrefs = res.prefs
     if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
     settings()
-    if (res && !res.ok && $('hotkeyHint')) {
-      $('hotkeyHint').className = 'red'
-      $('hotkeyHint').textContent = res.error || '快捷键设置失败。'
+    if (res && !res.ok && $(cfg.hintId)) {
+      $(cfg.hintId).className = 'red'
+      $(cfg.hintId).textContent = res.error || '快捷键设置失败。'
     }
   }
   window.addEventListener('keydown', hotkeyCaptureHandler, true)
@@ -2208,14 +1912,10 @@ function renderUpdateStatus() {
 }
 function settings() {
   const last = result?.raid
-  const hkHint = !desktopPrefs.hotkeyEnabled
-    ? { cls: 'muted', text: '全局显隐快捷键已关闭。' }
-    : hotkeyStatus.registered
-      ? { cls: 'green', text: '已生效：按 ' + desktopPrefs.hotkey + ' 可随时隐藏或唤出窗口。' }
-      : {
-          cls: 'red',
-          text: hotkeyStatus.error || '快捷键 ' + desktopPrefs.hotkey + ' 注册失败，请更换组合键。',
-        }
+  const hkHint = hotkeySlotStatus('main')
+  const ovHkHint = hotkeySlotStatus('overlay')
+  const lockHkHint = hotkeySlotStatus('overlayLock')
+  const ovOpacityPct = Math.round(Math.max(0.5, Math.min(1, Number(desktopPrefs.overlayOpacity) || 0.9)) * 100)
   modal(
     '同步与设置',
     '<h3>本机 PvE 日志</h3><div class="tip">' +
@@ -2328,6 +2028,71 @@ function settings() {
       hkHint.cls +
       '" role="status">' +
       esc(hkHint.text) +
+      '</p>' +
+      '<h3>独立悬浮地图小窗</h3>' +
+      '<div class="update-row"><div><strong>纯看图置顶悬浮窗</strong><small>' +
+      (overlayVisible ? '当前已显示（可拖动/缩放，不抢游戏焦点）' : '当前已隐藏，可按 ' + esc(desktopPrefs.overlayHotkey || 'Alt+N') + ' 或点击右侧打开') +
+      '</small></div><div class="update-actions">' +
+      btn(
+        'toggle-overlay',
+        icon('picture-in-picture-2', 15) + (overlayVisible ? '隐藏小窗' : '打开小窗'),
+        'secondary',
+      ) +
+      btn('reset-overlay-bounds', '重置位置', 'textlink', '将悬浮小窗恢复至主屏默认位置并解锁穿透') +
+      '</div></div>' +
+      '<div class="opacity-row"><label for="settingsOverlayOpacity"><strong>悬浮窗透明度</strong><small>支持 50%–100%，默认 90%</small></label>' +
+      '<div class="opacity-control"><input id="settingsOverlayOpacity" type="range" min="50" max="100" step="5" value="' +
+      ovOpacityPct +
+      '" aria-label="悬浮窗透明度"><output id="settingsOverlayOpacityVal">' +
+      ovOpacityPct +
+      '%</output></div></div>' +
+      btn(
+        'pref:overlayFollowRaid',
+        '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>开局自动切图并跟随实时截图定位；随时也可从主窗点击「发到小窗」手动推送</small></div>' +
+          icon(desktopPrefs.overlayFollowRaid !== false ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.overlayFollowRaid !== false ? 'on' : ''),
+      ) +
+      btn(
+        'pref:overlayClickThrough',
+        '<div><strong>鼠标穿透（锁死不挡操作）</strong><small>开启后点击直接穿透到游戏；可随时按 ' +
+          esc(desktopPrefs.overlayLockHotkey || 'Alt+L') +
+          ' 或托盘右键解除</small></div>' +
+          icon(desktopPrefs.overlayClickThrough ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.overlayClickThrough ? 'on' : ''),
+      ) +
+      btn(
+        'pref:overlayHotkeyEnabled',
+        '<span>启用悬浮窗显隐快捷键</span>' +
+          icon(desktopPrefs.overlayHotkeyEnabled !== false ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.overlayHotkeyEnabled !== false ? 'on' : ''),
+      ) +
+      '<div class="hotkey-row">' +
+      '<span class="hotkey-key" id="overlayHotkeyValue">' +
+      esc(desktopPrefs.overlayHotkey || 'Alt+N') +
+      '</span>' +
+      btn('hotkey-record:overlay', icon('keyboard', 16) + '修改快捷键', 'secondary') +
+      (desktopPrefs.overlayHotkey !== 'Alt+N' ? btn('hotkey-reset:overlay', '恢复 Alt+N', 'textlink') : '') +
+      '</div><p id="overlayHotkeyHint" class="' +
+      ovHkHint.cls +
+      '" role="status">' +
+      esc(ovHkHint.text) +
+      '</p>' +
+      btn(
+        'pref:overlayLockHotkeyEnabled',
+        '<span>启用鼠标穿透切换快捷键</span>' +
+          icon(desktopPrefs.overlayLockHotkeyEnabled !== false ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.overlayLockHotkeyEnabled !== false ? 'on' : ''),
+      ) +
+      '<div class="hotkey-row">' +
+      '<span class="hotkey-key" id="overlayLockHotkeyValue">' +
+      esc(desktopPrefs.overlayLockHotkey || 'Alt+L') +
+      '</span>' +
+      btn('hotkey-record:overlayLock', icon('keyboard', 16) + '修改快捷键', 'secondary') +
+      (desktopPrefs.overlayLockHotkey !== 'Alt+L' ? btn('hotkey-reset:overlayLock', '恢复 Alt+L', 'textlink') : '') +
+      '</div><p id="overlayLockHotkeyHint" class="' +
+      lockHkHint.cls +
+      '" role="status">' +
+      esc(lockHkHint.text) +
       '</p></div>' +
       '<h3>本地存档与数据目录</h3>' +
       (boot?.readError
@@ -2373,6 +2138,15 @@ function settings() {
       btn('credits', '数据来源与许可说明', 'textlink'),
   )
   updateSettingsSyncSection()
+  const opacitySlider = $('settingsOverlayOpacity')
+  if (opacitySlider) {
+    opacitySlider.oninput = (e) => {
+      const pct = Math.max(50, Math.min(100, Math.round(Number(e.target.value) || 90)))
+      if ($('settingsOverlayOpacityVal')) $('settingsOverlayOpacityVal').textContent = pct + '%'
+      desktopPrefs.overlayOpacity = pct / 100
+      void bridge.updatePrefs({ overlayOpacity: desktopPrefs.overlayOpacity })
+    }
+  }
 }
 function credits() {
   const links = [
@@ -2415,7 +2189,34 @@ function credits() {
 function dispatch(a, triggerEl = null) {
   const [cmd, id, arg] = a.split(':')
   if (cmd === 'open-guide') return openGuide(triggerEl)
-  if (!lightbox.open) hideBubble()
+  if (cmd === 'retry-guide-img') {
+    const media = triggerEl?.closest('.guide-media')
+    const img = media?.querySelector('img.guide-image')
+    if (!img) return
+    img.hidden = false
+    delete img.dataset.triedFallback
+    media.classList.remove('is-failed', 'is-loaded')
+    media.classList.add('is-loading')
+    const url = img.dataset.primaryUrl || ''
+    if (/^https?:\/\//i.test(url)) {
+      const retry = new URL(url)
+      retry.searchParams.set('_retry', String(Date.now()))
+      img.src = retry.toString()
+    } else img.src = url
+    const errorBox = media.querySelector('.guide-error-box')
+    if (errorBox) errorBox.hidden = true
+    return
+  }
+  if (cmd === 'toggle-goal-guides') {
+    const key = `${triggerEl?.dataset.taskId}:${triggerEl?.dataset.goalId}`
+    if (expandedDoneGoals.has(key)) expandedDoneGoals.delete(key)
+    else expandedDoneGoals.add(key)
+    const scrollTop = $('inside')?.scrollTop || 0
+    detail(expanded, true)
+    if ($('inside')) $('inside').scrollTop = scrollTop
+    return
+  }
+  if (!lightbox.open && !(cmd === 'pref' && id === 'onlineTaskGuides')) hideBubble()
   if (cmd === 'folder') return folders.action(id)
   if (cmd === 'ref') return reference.action(...a.split(':').slice(1))
   switch (cmd) {
@@ -2476,7 +2277,7 @@ function dispatch(a, triggerEl = null) {
         const nextFloor = floors().indexOf(l.floors[0])
         if (nextFloor >= 0) {
           floor = nextFloor
-          drawBase()
+          mapCanvas.setFloor(nextFloor)
           switchedFloor = '已切至「' + (floorNames[floors()[floor]] || floors()[floor]) + '」'
         }
       }
@@ -2485,6 +2286,7 @@ function dispatch(a, triggerEl = null) {
       trailCutoff = Math.max(lastShot, result?.shot?.time || 0)
       const labelDesc = l.en ? l.name + ' (' + l.en + ')' : l.name
       setPosition(l.at, '手选位置', labelDesc, '', false, null, l.tier >= 2 ? 1.8 : 1.35, switchedFloor)
+      scheduleOverlayContextSync()
       break
     }
     case 'position':
@@ -2540,6 +2342,7 @@ function dispatch(a, triggerEl = null) {
       save()
       if (id === 'danger') drawBase()
       paint()
+      scheduleOverlayContextSync()
       dispatch('layers')
       break
     case 'floor':
@@ -2562,9 +2365,10 @@ function dispatch(a, triggerEl = null) {
       if (!Number.isInteger(nextFloor) || nextFloor < 0 || nextFloor >= floors().length) break
       floor = nextFloor
       hideBubble()
-      drawBase()
+      mapCanvas.setFloor(nextFloor)
       mapTools()
       paint()
+      scheduleOverlayContextSync()
       break
     }
     case 'fit':
@@ -2722,6 +2526,36 @@ function dispatch(a, triggerEl = null) {
     case 'settings':
       settings()
       break
+    case 'toggle-overlay':
+      void (async () => {
+        const res = await bridge.toggleOverlay?.()
+        if (typeof res?.visible === 'boolean') overlayVisible = res.visible
+        updateOverlayButton()
+        if (dlg.open && $('desktopPrefsBox')) settings()
+        toast(overlayVisible ? '已打开独立悬浮地图小窗' : '已隐藏悬浮地图小窗')
+      })()
+      break
+    case 'send-overlay':
+      void (async () => {
+        const focusAt =
+          position?.at ||
+          (focusExit >= 0 && current().exits[focusExit] ? current().exits[focusExit].at : null)
+        const res = await bridge.sendToOverlay?.(
+          buildOverlaySnapshot({ explicit: true, focusAt, focusZoom: focusAt ? 1.45 : null }),
+        )
+        if (typeof res?.visible === 'boolean') overlayVisible = res.visible
+        updateOverlayButton()
+        toast('已发送到悬浮小窗')
+      })()
+      break
+    case 'reset-overlay-bounds':
+      void (async () => {
+        const res = await bridge.resetOverlayBounds?.()
+        if (res?.prefs) desktopPrefs = Object.assign({}, desktopPrefs, res.prefs)
+        if (dlg.open && $('desktopPrefsBox')) settings()
+        toast('已重置悬浮小窗位置并解锁穿透')
+      })()
+      break
     case 'toggle-pin':
       void (async () => {
         const res = await bridge.updatePrefs({ alwaysOnTop: !desktopPrefs.alwaysOnTop })
@@ -2741,19 +2575,30 @@ function dispatch(a, triggerEl = null) {
             'taskLogAutoRefresh',
             'taskCatalogAutoUpdate',
             'priceAutoRefresh',
+            'onlineTaskGuides',
+            'overlayClickThrough',
+            'overlayFollowRaid',
+            'overlayHotkeyEnabled',
+            'overlayLockHotkeyEnabled',
           ].includes(id)
         )
           return
-        const nextVal = !(
-          id === 'taskLogAutoRefresh' || id === 'priceAutoRefresh'
-            ? desktopPrefs[id] !== false
-            : desktopPrefs[id]
-        )
+        const defaultTrue = [
+          'taskLogAutoRefresh',
+          'priceAutoRefresh',
+          'overlayFollowRaid',
+          'overlayHotkeyEnabled',
+          'overlayLockHotkeyEnabled',
+        ].includes(id)
+        const nextVal = !(defaultTrue ? desktopPrefs[id] !== false : desktopPrefs[id])
         const res = await bridge.updatePrefs({ [id]: nextVal })
         if (res?.prefs) desktopPrefs = Object.assign({}, desktopPrefs, res.prefs)
         if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
         updatePinButton()
-        if (id === 'taskLogAutoRefresh') {
+        updateOverlayButton()
+        if (id === 'onlineTaskGuides') {
+          refreshTaskGuideViews()
+        } else if (id === 'taskLogAutoRefresh') {
           lastSyncNoticeSource = 'log'
           taskLogNotice = {
             text: nextVal ? '已切换为日志自动同步' : '已切换为日志手动刷新（启动时同步一次）',
@@ -2769,22 +2614,27 @@ function dispatch(a, triggerEl = null) {
         }
       })()
       break
-    case 'hotkey-record':
-      if (recordingHotkey) {
+    case 'hotkey-record': {
+      const slot = id && HOTKEY_SLOTS[id] ? id : 'main'
+      if (recordingHotkey === slot) {
         stopHotkeyCapture()
         settings()
       } else {
-        startHotkeyCapture()
+        startHotkeyCapture(slot)
       }
       break
-    case 'hotkey-reset':
+    }
+    case 'hotkey-reset': {
+      const slot = id && HOTKEY_SLOTS[id] ? id : 'main'
+      const cfg = HOTKEY_SLOTS[slot]
       void (async () => {
-        const res = await bridge.updatePrefs({ hotkey: 'Alt+M', hotkeyEnabled: true })
+        const res = await bridge.updatePrefs({ [cfg.prefKey]: cfg.defaultKey, [cfg.enabledKey]: true })
         if (res?.prefs) desktopPrefs = res.prefs
         if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
         if (dlg.open && $('desktopPrefsBox')) settings()
       })()
       break
+    }
     case 'open-data-dir':
       void (async () => {
         const res = await bridge.openDataDir()
@@ -2954,43 +2804,13 @@ function dispatch(a, triggerEl = null) {
       break
   }
 }
-let drag,
-  stopClick = false
-grid.addEventListener('pointerdown', (e) => {
-  if (e.target.closest('button,#bubble') || e.button !== 0) return
-  hideBubble()
-  grid.setPointerCapture(e.pointerId)
-  drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }
-  grid.classList.add('dragging')
-})
-grid.addEventListener('pointermove', (e) => {
-  if (!drag) return
-  view.x = drag.vx + e.clientX - drag.x
-  view.y = drag.vy + e.clientY - drag.y
-  stopClick = true
-  paint()
-})
-grid.addEventListener('lostpointercapture', () => {
-  drag = null
-  grid.classList.remove('dragging')
-  setTimeout(() => (stopClick = false), 0)
-})
-grid.addEventListener(
-  'wheel',
-  (e) => {
-    if (e.target.closest('#bubble')) return
-    e.preventDefault()
-    const r = grid.getBoundingClientRect()
-    zoom(e.deltaY > 0 ? 0.84 : 1.19, e.clientX - r.left, e.clientY - r.top)
-  },
-  { passive: false },
-)
 document.addEventListener('click', (e) => {
-  if (stopClick) return
+  if (mapCanvas.isStopClick()) return
   const b = e.target.closest('button')
   if (b?.dataset.act) dispatch(b.dataset.act, b)
   else if (b?.dataset.mark !== undefined) {
-    const mark = marks[+b.dataset.mark]
+    const mark = mapCanvas.getMarks()[+b.dataset.mark]
+    if (!mark) return
     if (mark.action.startsWith('exit:') && tab === 'exits') dispatch(mark.action)
     else showBubble(mark)
   } else if (e.target === dlg) {
@@ -3154,6 +2974,15 @@ function applyStatus(envelope, { forceTasks = false, feedbackSource = '' } = {})
   updateShotDialog()
   updateTaskManualSyncBar()
   updateSettingsSyncSection()
+  const opacitySlider = $('settingsOverlayOpacity')
+  if (opacitySlider) {
+    opacitySlider.oninput = (e) => {
+      const pct = Math.max(50, Math.min(100, Math.round(Number(e.target.value) || 90)))
+      if ($('settingsOverlayOpacityVal')) $('settingsOverlayOpacityVal').textContent = pct + '%'
+      desktopPrefs.overlayOpacity = pct / 100
+      void bridge.updatePrefs({ overlayOpacity: desktopPrefs.overlayOpacity })
+    }
+  }
 }
 
 async function manualRefreshTaskLogs(source = 'modal') {

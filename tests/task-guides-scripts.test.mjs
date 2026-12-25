@@ -159,11 +159,35 @@ test('校验任务、目标、地图、锚点水平和高度边界、图片元�
   assert.match(validate({}, true), /id 重复/)
   assert.match(validate({ title: '', summary: null, images: [] }), /title.*\n.*summary.*\n.*images/)
   assert.match(validate({ images: [{ src: '../x.webp', width: 0, height: -1 }] }), /caption.*\n.*width.*\n.*height.*\n.*src/)
-  assert.match(validate({ images: [{ src: 'x.webp?z', caption: '' }] }), /白名单/)
+  assert.match(validate({ images: [{ src: 'x.webp?z', caption: '' }] }), /src/)
   const [task] = read(paths.tasksPath)
   save(paths.tasksPath, [{ ...task, wikiLink: 'https://u:p@example.com', neededKeys: [
     { map: 'unknown', keys: ['invalid', '0'.repeat(24)] },
   ] }])
   const errors = validate({})
   for (const issue of ['wikiLink', 'neededKeys[0].map', 'invalid', '0'.repeat(24)]) assert.ok(errors.includes(issue), errors)
+})
+
+test('remote task guide URLs are allowlisted while local WebP validation remains strict', (t) => {
+  const { paths, index, run, args } = fixture(t)
+  const generated = run(...args)
+  const entry = { id: 'remote-guide', taskId, title: 'Remote guide', summary: 'Remote scene guide', images: [
+    { url: 'https://static.wikia.nocookie.net/escapefromtarkov/images/a/ab/Scene.jpg', caption: 'scene' },
+  ] }
+  save(index, { format: 1, entries: [entry] })
+  assert.deepEqual(validateTaskGuides({ ...paths, allowOrphans: true }), { ok: true, errors: [], entries: 1, images: 1, totalBytes: 0 })
+  save(index, { format: 1, entries: [{ ...entry, images: [{ ...entry.images[0], url: 'https://evil.example/a.jpg' }] }] })
+  assert.match(validateTaskGuides(paths).errors.join('\n'), /url/)
+  save(index, { format: 1, entries: [{ ...entry, images: [{ caption: 'scene' }] }] })
+  assert.match(validateTaskGuides(paths).errors.join('\n'), /src or url/)
+  const localSrc = generated.images[0].src
+  const local = join(paths.dir, localSrc)
+  save(index, { format: 1, entries: [{ ...entry, images: [
+    { src: localSrc, url: entry.images[0].url, caption: 'both' },
+  ] }] })
+  assert.equal(validateTaskGuides(paths).ok, true)
+  writeFileSync(local, 'bad webp')
+  assert.match(validateTaskGuides(paths).errors.join('\n'), /WebP/)
+  writeFileSync(join(paths.dir, 'orphan.webp'), 'orphan')
+  assert.match(validateTaskGuides(paths).errors.join('\n'), /orphan\.webp/)
 })

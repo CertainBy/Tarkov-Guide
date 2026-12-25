@@ -27,12 +27,14 @@ import { taskFeed } from '../src/task-feed.mjs'
 import { watchHub } from '../src/watch-hub.mjs'
 import { dataPaths, migrateLegacyDataDir, resolveDataDir } from '../src/data-dir.mjs'
 import { createStateStore, formatBackupPayload, sanitizeState, validateBackupPayload } from '../src/state-store.mjs'
-import { clampWindowBounds, createWindowStateStore, normalizeAccelerator } from '../src/window-state.mjs'
+import { clampOverlayOpacity, clampWindowBounds, createWindowStateStore, DEFAULT_WINDOW_PREFS, normalizeAccelerator } from '../src/window-state.mjs'
 import { checkForUpdate } from '../src/updater.mjs'
 import {
   CSP_HEADER,
   isAllowedExternalUrl,
+  isTrustedIpcSender,
   isTrustedRendererUrl,
+  isTrustedWindowUrl,
   resolveAssetPath,
   resolveIconRequest,
   resolveTaskGuidePaths,
@@ -75,6 +77,7 @@ if (!ALLOW_MULTI_INSTANCE) {
 const testHooks = TEST_MODE ? (globalThis.__tarkovTestHooks ??= {}) : null
 
 let win = null
+let overlayWin = null
 let tray = null
 let watcher = null
 let priceScheduler = null
@@ -85,10 +88,15 @@ let startupCatalogChecked = false
 let quitRequested = false
 let forceQuit = false
 let boundsTimer = null
+let overlayBoundsTimer = null
 let stateStore = null
 let windowStore = null
 let currentPrefs = null
-let hotkeyStatus = { enabled: true, hotkey: 'Alt+M', registered: false, error: '' }
+let hotkeyStatus = { enabled: true, hotkey: 'Alt+M', registered: false, error: '', main: null, overlay: null, overlayLock: null }
+let overlayContext = null
+let lastStatusEnvelope = null
+let overlayClickThroughApplied = false
+let trayMenuLabels = []
 let pendingCorruptBackup = null
 let pendingReadError = null
 let awaitingReload = false
@@ -149,39 +157,146 @@ function emitPrefsChanged() {
   }
 }
 
+
+function isOverlayVisible() {
+  return Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible())
+}
+
+function overlayState() {
+  return { visible: isOverlayVisible(), clickThrough: Boolean(currentPrefs?.overlayClickThrough), opacity: currentPrefs?.overlayOpacity ?? 0.9 }
+}
+
+function sanitizeOverlayContext(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null
+  let source
+  try {
+    const encoded = JSON.stringify(snapshot)
+    if (encoded.length > 250000) return null
+    source = JSON.parse(encoded)
+  } catch { return null }
+  const clean = {}
+  if (typeof source.map === 'string' && /^[a-z0-9-]{1,60}$/.test(source.map)) clean.map = source.map
+  if (Number.isInteger(source.floor) && source.floor >= 0 && source.floor < 20) clean.floor = source.floor
+  if (source.side === 'pmc' || source.side === 'scav') clean.side = source.side
+  if (Number.isInteger(source.focusExit) && source.focusExit >= -1 && source.focusExit < 1000) clean.focusExit = source.focusExit
+  for (const key of ['position', 'focusAt', 'focusZoom']) if (source[key] !== undefined) clean[key] = source[key]
+  if (typeof source.explicit === 'boolean') clean.explicit = source.explicit
+  for (const key of ['trail', 'quests']) if (Array.isArray(source[key])) clean[key] = source[key].slice(-200)
+  for (const key of ['layers', 'locate']) {
+    if (!source[key] || typeof source[key] !== 'object' || Array.isArray(source[key])) continue
+    const allowed = key === 'layers' ? ['labels', 'exits', 'danger', 'tasks', 'switches'] : ['heading', 'trail', 'autoFloor']
+    clean[key] = Object.fromEntries(allowed.filter((name) => typeof source[key][name] === 'boolean').map((name) => [name, source[key][name]]))
+  }
+  return clean
+}
+
+function emitOverlayState() {
+  if (win && !win.isDestroyed()) win.webContents.send('guide:overlay-state-changed', overlayState())
+  if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:prefs-changed', { prefs: currentPrefs })
+}
+
+function applyOverlayWindowPrefs() {
+  if (!overlayWin || overlayWin.isDestroyed()) return
+  overlayWin.setAlwaysOnTop(true, 'screen-saver')
+  try { overlayWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true }) } catch {}
+  overlayWin.setOpacity(currentPrefs.overlayOpacity)
+  overlayClickThroughApplied = Boolean(currentPrefs.overlayClickThrough)
+  if (overlayClickThroughApplied) overlayWin.setIgnoreMouseEvents(true, { forward: true })
+  else overlayWin.setIgnoreMouseEvents(false)
+}
+
+function saveOverlayBoundsImmediate() {
+  if (overlayBoundsTimer) { clearTimeout(overlayBoundsTimer); overlayBoundsTimer = null }
+  if (!overlayWin || overlayWin.isDestroyed() || !windowStore) return
+  try { currentPrefs = windowStore.update({ overlayBounds: overlayWin.getBounds() }) } catch {}
+}
+
+function scheduleSaveOverlayBounds() {
+  if (overlayBoundsTimer) clearTimeout(overlayBoundsTimer)
+  overlayBoundsTimer = setTimeout(saveOverlayBoundsImmediate, 250)
+}
+
+function createOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) return overlayWin
+  const displays = screen.getAllDisplays()
+  const primaryDisplay = screen.getPrimaryDisplay()
+  const bounds = clampWindowBounds(currentPrefs.overlayBounds, displays, primaryDisplay, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
+  overlayWin = new BrowserWindow({
+    ...bounds, frame: false, resizable: true, movable: true, maximizable: false, minimizable: false,
+    fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, show: false,
+    minWidth: 260, minHeight: 220, backgroundColor: '#0f1517', opacity: currentPrefs.overlayOpacity,
+    webPreferences: { preload: join(__dirname, 'preload-overlay.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+  })
+  overlayWin.setMenuBarVisibility(false)
+  applyOverlayWindowPrefs()
+  overlayWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  overlayWin.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!isTrustedWindowUrl(targetUrl, 'overlay')) event.preventDefault()
+  })
+  overlayWin.on('move', scheduleSaveOverlayBounds)
+  overlayWin.on('resize', scheduleSaveOverlayBounds)
+  overlayWin.on('close', (event) => {
+    if (!quitRequested && !forceQuit) { event.preventDefault(); overlayWin.hide(); refreshTrayMenu(); return }
+    saveOverlayBoundsImmediate()
+  })
+  overlayWin.on('show', () => { refreshTrayMenu(); emitOverlayState() })
+  overlayWin.on('hide', () => { refreshTrayMenu(); emitOverlayState() })
+  overlayWin.on('closed', () => { overlayWin = null; refreshTrayMenu() })
+  void overlayWin.loadURL('app://guide/overlay.html')
+  return overlayWin
+}
+
+function showOverlay() {
+  const target = createOverlayWindow()
+  applyOverlayWindowPrefs()
+  if (target.webContents.isLoadingMainFrame()) {
+    target.webContents.once('did-finish-load', () => {
+      if (overlayWin === target && !target.isDestroyed()) { target.showInactive(); refreshTrayMenu(); emitOverlayState() }
+    })
+  } else target.showInactive()
+  refreshTrayMenu()
+}
+
+function toggleOverlay() {
+  if (isOverlayVisible()) overlayWin.hide()
+  else showOverlay()
+  refreshTrayMenu()
+  emitOverlayState()
+  return { ok: true, ...overlayState() }
+}
+
+function toggleOverlayLock() {
+  currentPrefs = windowStore.update({ overlayClickThrough: !currentPrefs.overlayClickThrough })
+  applyOverlayWindowPrefs()
+  emitOverlayState()
+  refreshTrayMenu()
+  return currentPrefs.overlayClickThrough
+}
+
+function resetOverlayBounds() {
+  const primary = screen.getPrimaryDisplay()
+  const bounds = clampWindowBounds(null, [primary], primary, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
+  currentPrefs = windowStore.update({ overlayBounds: bounds, overlayClickThrough: false })
+  if (overlayWin && !overlayWin.isDestroyed()) { overlayWin.setBounds(bounds); applyOverlayWindowPrefs() }
+  emitPrefsChanged()
+  emitOverlayState()
+  refreshTrayMenu()
+  return { ok: true, prefs: currentPrefs, ...overlayState() }
+}
+
+function registerHotkey(accel, slot, enabled, callback) {
+  if (!enabled || !accel) return { enabled: false, hotkey: accel || '', registered: false, error: '' }
+  let ok = false
+  try { ok = testHooks?.registerHotkey ? Boolean(testHooks.registerHotkey(accel, slot)) : globalShortcut.register(accel, callback) } catch {}
+  return { enabled: true, hotkey: accel, registered: ok, error: ok ? '' : `快捷键 ${accel} 已被其他程序占用，请更换组合键。` }
+}
+
 function applyHotkey() {
   globalShortcut.unregisterAll()
-  if (!currentPrefs.hotkeyEnabled || !currentPrefs.hotkey) {
-    hotkeyStatus = {
-      enabled: false,
-      hotkey: currentPrefs.hotkey || 'Alt+M',
-      registered: false,
-      error: '',
-    }
-    return hotkeyStatus
-  }
-  if (testHooks?.registerHotkey) {
-    const ok = Boolean(testHooks.registerHotkey(currentPrefs.hotkey))
-    hotkeyStatus = {
-      enabled: true,
-      hotkey: currentPrefs.hotkey,
-      registered: ok,
-      error: ok ? '' : `快捷键 ${currentPrefs.hotkey} 已被其他程序占用，请更换组合键。`,
-    }
-    return hotkeyStatus
-  }
-  let ok = false
-  try {
-    ok = globalShortcut.register(currentPrefs.hotkey, toggleWindowVisibility)
-  } catch {
-    ok = false
-  }
-  hotkeyStatus = {
-    enabled: true,
-    hotkey: currentPrefs.hotkey,
-    registered: ok,
-    error: ok ? '' : `快捷键 ${currentPrefs.hotkey} 已被其他程序占用，请更换组合键。`,
-  }
+  const main = registerHotkey(currentPrefs.hotkey, 'main', currentPrefs.hotkeyEnabled, toggleWindowVisibility)
+  const overlay = registerHotkey(currentPrefs.overlayHotkey, 'overlay', currentPrefs.overlayHotkeyEnabled, toggleOverlay)
+  const overlayLock = registerHotkey(currentPrefs.overlayLockHotkey, 'overlayLock', currentPrefs.overlayLockHotkeyEnabled, toggleOverlayLock)
+  hotkeyStatus = { ...main, main, overlay, overlayLock }
   return hotkeyStatus
 }
 
@@ -201,8 +316,13 @@ function applyPrefsUpdate(partial) {
   if (typeof partial?.alwaysOnTop === 'boolean') next.alwaysOnTop = partial.alwaysOnTop
   if (typeof partial?.closeToTray === 'boolean') next.closeToTray = partial.closeToTray
   if (typeof partial?.hotkeyEnabled === 'boolean') next.hotkeyEnabled = partial.hotkeyEnabled
+  for (const key of ['overlayHotkeyEnabled', 'overlayLockHotkeyEnabled', 'overlayClickThrough', 'overlayFollowRaid']) {
+    if (typeof partial?.[key] === 'boolean') next[key] = partial[key]
+  }
+  if (Number.isFinite(partial?.overlayOpacity)) next.overlayOpacity = clampOverlayOpacity(partial.overlayOpacity)
   if (typeof partial?.taskLogAutoRefresh === 'boolean') next.taskLogAutoRefresh = partial.taskLogAutoRefresh
   if (typeof partial?.taskCatalogAutoUpdate === 'boolean') next.taskCatalogAutoUpdate = partial.taskCatalogAutoUpdate
+  if (typeof partial?.onlineTaskGuides === 'boolean') next.onlineTaskGuides = partial.onlineTaskGuides
   if (typeof partial?.priceAutoRefresh === 'boolean') next.priceAutoRefresh = partial.priceAutoRefresh
   if (typeof partial?.hotkey === 'string') {
     const normalized = normalizeAccelerator(partial.hotkey)
@@ -217,15 +337,36 @@ function applyPrefsUpdate(partial) {
     next.hotkey = normalized
   }
 
-  const prevHotkey = currentPrefs.hotkey
-  const prevHotkeyEnabled = currentPrefs.hotkeyEnabled
+  for (const key of ['overlayHotkey', 'overlayLockHotkey']) {
+    if (typeof partial?.[key] !== 'string') continue
+    const normalized = normalizeAccelerator(partial[key])
+    if (!normalized) return { ok: false, error: '快捷键格式无效，请使用组合键（如 Alt+N）或功能键（F1-F12）。', prefs: currentPrefs, hotkeyStatus }
+    next[key] = normalized
+  }
+
+  const proposed = { ...currentPrefs, ...next }
+  const slots = [
+    ['main', proposed.hotkeyEnabled, proposed.hotkey],
+    ['overlay', proposed.overlayHotkeyEnabled, proposed.overlayHotkey],
+    ['overlayLock', proposed.overlayLockHotkeyEnabled, proposed.overlayLockHotkey],
+  ].filter(([, enabled]) => enabled)
+  if (new Set(slots.map(([, , accelerator]) => accelerator)).size !== slots.length) {
+    return { ok: false, error: '已启用的快捷键不能重复，请为主窗口、悬浮小窗和鼠标穿透设置不同组合键。', prefs: currentPrefs, hotkeyStatus }
+  }
+
+  const prevHotkeys = ['hotkey', 'hotkeyEnabled', 'overlayHotkey', 'overlayHotkeyEnabled', 'overlayLockHotkey', 'overlayLockHotkeyEnabled'].map((key) => currentPrefs[key]).join('|')
+  const prevOverlayPrefs = ['overlayOpacity', 'overlayClickThrough', 'overlayFollowRaid'].map((key) => currentPrefs[key]).join('|')
   currentPrefs = windowStore.update(next)
 
   if (typeof next.alwaysOnTop === 'boolean') {
     applyAlwaysOnTop(currentPrefs.alwaysOnTop)
   }
-  if (currentPrefs.hotkey !== prevHotkey || currentPrefs.hotkeyEnabled !== prevHotkeyEnabled) {
+  if (['hotkey', 'hotkeyEnabled', 'overlayHotkey', 'overlayHotkeyEnabled', 'overlayLockHotkey', 'overlayLockHotkeyEnabled'].map((key) => currentPrefs[key]).join('|') !== prevHotkeys) {
     applyHotkey()
+  }
+  if (['overlayOpacity', 'overlayClickThrough', 'overlayFollowRaid'].map((key) => currentPrefs[key]).join('|') !== prevOverlayPrefs) {
+    applyOverlayWindowPrefs()
+    emitOverlayState()
   }
   if (typeof next.priceAutoRefresh === 'boolean') {
     priceScheduler?.setEnabled(currentPrefs.priceAutoRefresh)
@@ -237,6 +378,7 @@ function applyPrefsUpdate(partial) {
 
 function flushOrPromptQuit() {
   saveBoundsImmediate()
+  saveOverlayBoundsImmediate()
   if (!stateStore) return true
   try {
     stateStore.flushSync()
@@ -273,25 +415,18 @@ function refreshTrayMenu() {
   if (!tray || tray.isDestroyed()) return
   const visible = Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized())
   const menu = Menu.buildFromTemplate([
-    {
-      label: visible ? '隐藏窗口' : '显示窗口',
-      click: () => toggleWindowVisibility(),
-    },
-    {
-      label: '窗口置顶',
-      type: 'checkbox',
-      checked: Boolean(currentPrefs?.alwaysOnTop),
-      click: (item) => applyPrefsUpdate({ alwaysOnTop: item.checked }),
-    },
+    { label: visible ? '隐藏主窗口' : '显示主窗口', click: () => toggleWindowVisibility() },
+    { label: '主窗口置顶', type: 'checkbox', checked: Boolean(currentPrefs?.alwaysOnTop), click: (item) => applyPrefsUpdate({ alwaysOnTop: item.checked }) },
     { type: 'separator' },
-    {
-      label: '退出',
-      click: () => requestUserQuit(),
-    },
+    { label: isOverlayVisible() ? '隐藏悬浮小窗 (Alt+N)' : `显示悬浮小窗 (${currentPrefs?.overlayHotkey || 'Alt+N'})`, click: () => toggleOverlay() },
+    { label: '悬浮小窗鼠标穿透', type: 'checkbox', checked: Boolean(currentPrefs?.overlayClickThrough), click: () => toggleOverlayLock() },
+    { label: '重置悬浮小窗位置', click: () => resetOverlayBounds() },
+    { type: 'separator' },
+    { label: '退出', click: () => requestUserQuit() },
   ])
+  trayMenuLabels = menu.items.map((item) => item.label || '')
   tray.setContextMenu(menu)
 }
-
 function createTray() {
   const iconPath = resourceFile(join('build', 'tray.ico'))
   const img = nativeImage.createFromPath(iconPath)
@@ -321,8 +456,18 @@ function scheduleSaveBounds() {
 
 function handleTrusted(channel, handler) {
   ipcMain.handle(channel, async (event, ...args) => {
-    const mainFrame = win && !win.isDestroyed() ? win.webContents.mainFrame : null
-    if (!event.senderFrame || event.senderFrame !== mainFrame || !isTrustedRendererUrl(event.senderFrame.url)) {
+    const expectedFrame = win && !win.isDestroyed() ? win.webContents.mainFrame : null
+    if (!isTrustedIpcSender({ senderFrame: event.senderFrame, expectedFrame, role: 'main' })) {
+      throw new Error('Untrusted IPC sender')
+    }
+    return handler(event, ...args)
+  })
+}
+
+function handleTrustedOverlay(channel, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    const expectedFrame = overlayWin && !overlayWin.isDestroyed() ? overlayWin.webContents.mainFrame : null
+    if (!isTrustedIpcSender({ senderFrame: event.senderFrame, expectedFrame, role: 'overlay' })) {
       throw new Error('Untrusted IPC sender')
     }
     return handler(event, ...args)
@@ -454,12 +599,12 @@ async function init() {
   }
 
   async function pushStatus(reason = 'watch') {
-    if (!win || win.isDestroyed() || awaitingReload) return
+    if (awaitingReload) return
     try {
       const envelope = await readStatusSnapshot(reason)
-      if (win && !win.isDestroyed() && !awaitingReload) {
-        win.webContents.send('guide:status-updated', envelope)
-      }
+      lastStatusEnvelope = envelope
+      if (win && !win.isDestroyed() && !awaitingReload) win.webContents.send('guide:status-updated', envelope)
+      if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:status-updated', envelope)
     } catch {}
   }
 
@@ -567,10 +712,63 @@ async function init() {
       readError: pendingReadError,
       prefs: currentPrefs,
       hotkeyStatus,
+      overlayVisible: isOverlayVisible(),
       initialTaskLogSynced,
       taskCatalog,
       priceStatus: priceScheduler.getStatus(),
     }
+  })
+
+  handleTrusted('guide:overlay-toggle', () => toggleOverlay())
+  handleTrusted('guide:overlay-send', async (_event, snapshot) => {
+    const clean = sanitizeOverlayContext(snapshot)
+    if (!clean) return { ok: false, error: '悬浮小窗地图数据无效。', ...overlayState() }
+    overlayContext = clean
+    const target = createOverlayWindow()
+    if (target.webContents.isLoadingMainFrame()) await new Promise((resolveReady) => target.webContents.once('did-finish-load', resolveReady))
+    if (!target.isDestroyed()) {
+      target.webContents.send('overlay:snapshot', { ...overlayContext, explicit: true })
+      target.showInactive()
+    }
+    refreshTrayMenu()
+    emitOverlayState()
+    return { ok: true, ...overlayState() }
+  })
+  handleTrusted('guide:overlay-sync-context', (_event, snapshot) => {
+    const clean = sanitizeOverlayContext(snapshot)
+    if (!clean) return { ok: false }
+    overlayContext = clean
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:snapshot', { ...overlayContext, explicit: false })
+    return { ok: true }
+  })
+  handleTrusted('guide:overlay-reset-bounds', () => resetOverlayBounds())
+
+  handleTrustedOverlay('overlay:bootstrap', async () => {
+    if (!lastStatusEnvelope) {
+      try { lastStatusEnvelope = await readStatusSnapshot('overlay-boot') } catch {}
+    }
+    return { prefs: currentPrefs, snapshot: overlayContext, statusEnvelope: lastStatusEnvelope }
+  })
+  handleTrustedOverlay('overlay:prefs-update', (_event, partial) => {
+    if (!partial || typeof partial !== 'object' || Array.isArray(partial) || Object.keys(partial).some((key) => !['overlayOpacity', 'overlayClickThrough', 'overlayFollowRaid'].includes(key))) {
+      return { ok: false, error: '悬浮小窗只允许更新透明度、鼠标穿透和战局跟随设置。' }
+    }
+    if ('overlayOpacity' in partial && !Number.isFinite(partial.overlayOpacity)) return { ok: false, error: '透明度无效。' }
+    for (const key of ['overlayClickThrough', 'overlayFollowRaid']) if (key in partial && typeof partial[key] !== 'boolean') return { ok: false, error: '悬浮小窗设置无效。' }
+    const result = applyPrefsUpdate(partial)
+    return { ...result, prefs: currentPrefs }
+  })
+  handleTrustedOverlay('overlay:hide', () => {
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide()
+    return { ok: true }
+  })
+  handleTrustedOverlay('overlay:focus-main', () => { showAndFocusWindow(); return { ok: true } })
+  handleTrustedOverlay('overlay:move-by', (_event, payload) => {
+    const dx = payload?.dx, dy = payload?.dy
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !overlayWin || overlayWin.isDestroyed()) return { ok: false }
+    const bounds = overlayWin.getBounds()
+    overlayWin.setPosition(bounds.x + Math.round(Math.max(-500, Math.min(500, dx))), bounds.y + Math.round(Math.max(-500, Math.min(500, dy))))
+    return { ok: true }
   })
 
   handleTrusted('guide:status', async () => {
@@ -854,7 +1052,7 @@ async function init() {
   win.setMenuBarVisibility(false)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!isTrustedRendererUrl(targetUrl)) {
+    if (!isTrustedWindowUrl(targetUrl, 'main')) {
       event.preventDefault()
     }
   })
@@ -892,11 +1090,15 @@ async function init() {
       return
     }
     forceQuit = true
+    saveOverlayBoundsImmediate()
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy()
   })
 
   win.on('session-end', () => {
     forceQuit = true
     saveBoundsImmediate()
+    saveOverlayBoundsImmediate()
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy()
     try {
       stateStore.flushSync()
     } catch {}
@@ -905,6 +1107,7 @@ async function init() {
   // Windows may cancel logoff after query-session-end: flush safely without sticking forceQuit = true.
   win.on('query-session-end', () => {
     saveBoundsImmediate()
+    saveOverlayBoundsImmediate()
     try {
       stateStore.flushSync()
     } catch {}
@@ -929,6 +1132,13 @@ async function init() {
       win,
       getPrefs: () => currentPrefs,
       getHotkeyStatus: () => hotkeyStatus,
+      getOverlayWindow: () => overlayWin,
+      isOverlayVisible: () => isOverlayVisible(),
+      toggleOverlay: () => toggleOverlay(),
+      toggleOverlayLock: () => toggleOverlayLock(),
+      resetOverlayBounds: () => resetOverlayBounds(),
+      getTrayMenuLabels: () => [...trayMenuLabels],
+      getOverlayClickThroughApplied: () => overlayClickThroughApplied,
       toggleVisibility: () => toggleWindowVisibility(),
       applyPrefsUpdate: (p) => applyPrefsUpdate(p),
       getDataDir: () => resolvedData.dir,
@@ -974,6 +1184,8 @@ app.on('before-quit', (event) => {
     return
   }
   forceQuit = true
+  saveOverlayBoundsImmediate()
+  if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy()
 })
 
 app.on('will-quit', () => {

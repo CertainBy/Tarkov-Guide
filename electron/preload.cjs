@@ -24,6 +24,16 @@ const api = Object.freeze({
   openExternal: (url) => ipcRenderer.invoke('guide:open-external', url),
   checkUpdate: () => ipcRenderer.invoke('guide:check-update'),
   readLicense: (name) => ipcRenderer.invoke('guide:read-license', name),
+  toggleOverlay: () => ipcRenderer.invoke('guide:overlay-toggle'),
+  sendToOverlay: (snapshot) => ipcRenderer.invoke('guide:overlay-send', snapshot),
+  syncOverlayContext: (snapshot) => ipcRenderer.invoke('guide:overlay-sync-context', snapshot),
+  resetOverlayBounds: () => ipcRenderer.invoke('guide:overlay-reset-bounds'),
+  onOverlayStateChanged: (listener) => {
+    if (typeof listener !== 'function') return () => {}
+    const handler = (_event, payload) => listener(payload)
+    ipcRenderer.on('guide:overlay-state-changed', handler)
+    return () => ipcRenderer.removeListener('guide:overlay-state-changed', handler)
+  },
   onPrefsChanged: (listener) => {
     if (typeof listener !== 'function') return () => {}
     const handler = (_event, payload) => listener(payload)

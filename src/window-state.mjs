@@ -10,7 +10,16 @@ export const DEFAULT_WINDOW_PREFS = Object.freeze({
   hotkey: 'Alt+M',
   taskLogAutoRefresh: true,
   taskCatalogAutoUpdate: false,
+  onlineTaskGuides: false,
   priceAutoRefresh: true,
+  overlayBounds: Object.freeze({ width: 460, height: 380 }),
+  overlayOpacity: 0.9,
+  overlayClickThrough: false,
+  overlayFollowRaid: true,
+  overlayHotkeyEnabled: true,
+  overlayHotkey: 'Alt+N',
+  overlayLockHotkeyEnabled: true,
+  overlayLockHotkey: 'Alt+L',
 })
 
 const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super']
@@ -49,6 +58,11 @@ export function normalizeAccelerator(input) {
   return [...modifiers.filter((m) => active.has(m)), key].join('+')
 }
 
+export function clampOverlayOpacity(value, fallback = DEFAULT_WINDOW_PREFS.overlayOpacity) {
+  const number = Number.isFinite(value) ? value : fallback
+  return Math.round(Math.max(0.5, Math.min(1, number)) * 100) / 100
+}
+
 function size(n, fallback) {
   return Number.isFinite(n) && n >= 1 ? Math.round(n) : fallback
 }
@@ -57,9 +71,9 @@ function validArea(area) {
   return Number.isFinite(area?.x) && Number.isFinite(area.y) && size(area.width, 0) && size(area.height, 0)
 }
 
-export function clampWindowBounds(saved, displays = [], primaryDisplay = null, defaults = DEFAULT_WINDOW_PREFS.bounds) {
-  const width = size(saved?.width, defaults.width)
-  const height = size(saved?.height, defaults.height)
+export function clampWindowBounds(saved, displays = [], primaryDisplay = null, defaults = DEFAULT_WINDOW_PREFS.bounds, minimum = null) {
+  const width = Math.max(minimum?.width || 1, size(saved?.width, defaults.width))
+  const height = Math.max(minimum?.height || 1, size(saved?.height, defaults.height))
   const x = saved?.x
   const y = saved?.y
   const areas = displays.map((display) => display?.workArea).filter(validArea)
@@ -81,8 +95,8 @@ export function clampWindowBounds(saved, displays = [], primaryDisplay = null, d
   }
 
   const target = best || primary
-  const w = Math.min(width, target.width)
-  const h = Math.min(height, target.height)
+  const w = Math.max(minimum?.width || 1, Math.min(width, target.width))
+  const h = Math.max(minimum?.height || 1, Math.min(height, target.height))
   const left = best ? Math.max(0, Math.min(x - target.x, target.width - w)) : (target.width - w) / 2
   const top = best ? Math.max(0, Math.min(y - target.y, target.height - h)) : (target.height - h) / 2
   return { x: Math.round(target.x + left), y: Math.round(target.y + top), width: w, height: h }
@@ -92,10 +106,16 @@ function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
   const prefs = structuredClone(previous)
   for (const key of [
     'maximized', 'alwaysOnTop', 'closeToTray', 'hotkeyEnabled',
-    'taskLogAutoRefresh', 'taskCatalogAutoUpdate', 'priceAutoRefresh',
+    'taskLogAutoRefresh', 'taskCatalogAutoUpdate', 'onlineTaskGuides', 'priceAutoRefresh',
   ]) {
     if (typeof input?.[key] === 'boolean') prefs[key] = input[key]
   }
+  for (const key of ['overlayClickThrough', 'overlayFollowRaid', 'overlayHotkeyEnabled', 'overlayLockHotkeyEnabled']) {
+    if (typeof input?.[key] === 'boolean') prefs[key] = input[key]
+  }
+  prefs.overlayOpacity = clampOverlayOpacity(input?.overlayOpacity, previous.overlayOpacity)
+  prefs.overlayHotkey = normalizeAccelerator(input?.overlayHotkey) || previous.overlayHotkey
+  prefs.overlayLockHotkey = normalizeAccelerator(input?.overlayLockHotkey) || previous.overlayLockHotkey
   prefs.hotkey = normalizeAccelerator(input?.hotkey) || previous.hotkey
   const bounds = input?.bounds
   if (bounds) {
@@ -103,6 +123,14 @@ function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
     if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
       prefs.bounds.x = Math.round(bounds.x)
       prefs.bounds.y = Math.round(bounds.y)
+    }
+  }
+  const overlayBounds = input?.overlayBounds
+  if (overlayBounds) {
+    for (const key of ['width', 'height']) prefs.overlayBounds[key] = Math.max(260, size(overlayBounds[key], previous.overlayBounds[key]))
+    if (Number.isFinite(overlayBounds.x) && Number.isFinite(overlayBounds.y)) {
+      prefs.overlayBounds.x = Math.round(overlayBounds.x)
+      prefs.overlayBounds.y = Math.round(overlayBounds.y)
     }
   }
   return prefs

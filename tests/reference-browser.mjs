@@ -13,10 +13,16 @@ mkdirSync('.work', { recursive: true })
 try {
   p.setDefaultTimeout(5000)
   const errors = []
+  await p.route('https://static.wikia.nocookie.net/**', (route) => route.abort())
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('request', (req) => {
     const u = req.url()
-    if (!u.startsWith('app://guide/') && !u.startsWith('blob:app://guide/') && !u.startsWith('data:')) {
+    if (
+      !u.startsWith('app://guide/') &&
+      !u.startsWith('blob:app://guide/') &&
+      !u.startsWith('data:') &&
+      !u.startsWith('https://static.wikia.nocookie.net/')
+    ) {
       errors.push(u)
     }
   })

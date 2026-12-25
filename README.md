@@ -39,6 +39,8 @@ Tarkov-Guide 是一款供个人非商业使用的《逃离塔科夫》PvE 中文
 - `tasks.json`：手动或按需刷新后的 Tarkov.dev PvE 任务与任务物品缓存（不写入进度备份，可在设置中一键恢复内置资料）。
 - `task-guides\`：本地任务实景图索引与可选覆盖图片。默认内置索引不含占位假图。可用 `npm run guide:import` 导入真实图片，或将同名索引/图片放入此目录本地覆写，缺失的覆写图片会回退到内置版本。
 
+任务点位实景图支持本地 WebP 图片，并预留了 Tarkov Wiki 在线直连加载能力（仅允许 `https://static.wikia.nocookie.net`，使用 `no-referrer`，缩略图 480px / 灯箱 1280px 及原图降级重试）。由于 Wiki 图片 CDN 在 Electron 子资源请求中可能触发 Cloudflare 拦截，在线实景图偏好 `onlineTaskGuides` 默认关闭且设置开关暂时隐藏；`data/task-guides/` 中的本地实景图索引与 WebP 始终优先且离线可用，实景图会内嵌在对应任务目标下，目标完成后默认折叠，点击可打开全屏灯箱。
+
 在「设置」中可查看当前实际数据目录并点击 **「打开数据文件夹」**，也可查看当前版本号并手动点击 **「检查更新」**（不静默联网，仅点击时查询 `CertainBy/Tarkov-Guide` GitHub Releases 并在有新版时通过默认浏览器打开下载页）。
 
 ## 截图定位

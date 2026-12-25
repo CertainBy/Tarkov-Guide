@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import {
   DEFAULT_ANCHOR_RADIUS,
   DEFAULT_HEIGHT_TOLERANCE,
+  collectTaskDetailGuides,
+  deriveGuideImageUrl,
+  guideImageFallbackUrl,
   guideImageUrl,
+  isAllowedRemoteGuideUrl,
   isValidGuideImageSrc,
   matchGoalGuides,
   matchTaskGuide,
@@ -128,4 +132,63 @@ test('matchGoalGuides collects one winner per point, in point order, without dup
   assert.deepEqual(collect({ map }), ['last', 'first'])
   assert.deepEqual(collect({ points: [] }), ['goal'])
   assert.deepEqual(collect({ map: 'factory' }), [])
+})
+
+const remote = 'https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/ab/Photo.jpg/revision/latest?cb=2024'
+test('remote guide URLs are limited to the exact secure image host', () => {
+  assert.equal(isAllowedRemoteGuideUrl(remote), true)
+  for (const url of [
+    'http://static.wikia.nocookie.net/a', 'https://evil.example/a',
+    'https://static.wikia.nocookie.net:443/a', 'https://u@static.wikia.nocookie.net/a',
+    'https://static.wikia.nocookie.net/', 'https://static.wikia.nocookie.net/a\\b',
+    'https://static.wikia.nocookie.net/a\n',
+  ]) assert.equal(isAllowedRemoteGuideUrl(url), false, url)
+})
+
+test('guide image URLs prefer local assets and derive Wiki thumbnail variants with fallbacks', () => {
+  assert.equal(deriveGuideImageUrl({ src: 'customs/a.webp', url: remote }), 'task-guides/customs/a.webp')
+  assert.equal(guideImageFallbackUrl({ src: 'customs/a.webp', url: remote }), '')
+  assert.equal(deriveGuideImageUrl({ url: remote }), remote.replace('/revision/latest', '/revision/latest/scale-to-width-down/480'))
+  assert.equal(deriveGuideImageUrl({ url: remote }, { variant: 'full' }), remote.replace('/revision/latest', '/revision/latest/scale-to-width-down/1280'))
+  const scaled = remote.replace('/revision/latest', '/revision/latest/scale-to-width-down/200')
+  assert.equal(deriveGuideImageUrl({ url: scaled }), scaled.replace('/200', '/480'))
+  assert.equal(guideImageFallbackUrl({ url: scaled }), remote)
+  assert.equal(deriveGuideImageUrl({ url: remote }, { onlineEnabled: false }), '')
+  assert.equal(guideImageFallbackUrl({ url: remote }, { onlineEnabled: false }), '')
+})
+
+test('normalization preserves valid local and remote images and rejects non-Wiki URLs', () => {
+  const data = index(guide('mixed', { images: [
+    { src: 'customs/local.webp', url: remote, caption: 'local', width: 100, height: 50 },
+    { url: remote, caption: 'online' }, { url: 'https://example.com/a.jpg' },
+  ] }))
+  assert.deepEqual(data.entries[0].images, [
+    { src: 'customs/local.webp', url: remote, caption: 'local', width: 100, height: 50 },
+    { url: remote, caption: 'online' },
+  ])
+})
+
+test('offline matching keeps local guide images and drops remote-only entries', () => {
+  const mixed = guide('mixed', { images: [{ src: 'a.webp', url: remote }] })
+  const online = guide('online', { images: [{ url: remote }] })
+  const data = index(mixed, online)
+  assert.equal(matchTaskGuide(data, { ...query, onlineEnabled: false }).entry.id, 'mixed')
+  assert.deepEqual(matchGoalGuides(data, { taskId, goalId, points: [], onlineEnabled: false }).map((e) => e.id), ['mixed'])
+})
+
+test('task detail guides assign goal entries once and leave Tier 4 in task level', () => {
+  const secondGoal = 'plant-docs'
+  const data = index(
+    guide('g1', { goalId, images: [{ url: remote }] }),
+    guide('g2', { goalId: secondGoal, images: [{ url: remote }] }),
+    guide('tier4', { images: [{ url: remote }] }),
+    guide('orphan', { goalId: 'other', images: [{ url: remote }] }),
+  )
+  const task = { id: taskId, goals: [{ id: goalId }, { id: secondGoal, points: [] }, { id: 'empty', points: [] }] }
+  const collected = collectTaskDetailGuides(data, task)
+  assert.deepEqual(collected.byGoalId.get(goalId).map((e) => e.id), ['g1'])
+  assert.deepEqual(collected.byGoalId.get(secondGoal).map((e) => e.id), ['g2'])
+  assert.deepEqual(collected.taskLevel.map((e) => e.id), ['tier4', 'orphan'])
+  assert.equal(collected.hasAny, true)
+  assert.equal(collectTaskDetailGuides(data, task, { onlineEnabled: false }).hasAny, false)
 })

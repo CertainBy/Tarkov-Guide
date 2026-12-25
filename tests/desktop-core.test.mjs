@@ -9,11 +9,11 @@ import { join, resolve } from 'node:path'
 import { dataPaths, migrateLegacyDataDir, resolveDataDir } from '../src/data-dir.mjs'
 import { createStateStore, formatBackupPayload, sanitizeState, validateBackupPayload } from '../src/state-store.mjs'
 import {
-  clampWindowBounds, createWindowStateStore, DEFAULT_WINDOW_PREFS, normalizeAccelerator,
+  clampOverlayOpacity, clampWindowBounds, createWindowStateStore, DEFAULT_WINDOW_PREFS, normalizeAccelerator,
 } from '../src/window-state.mjs'
 import { checkForUpdate, compareSemver, parseSemver } from '../src/updater.mjs'
 import {
-  CSP_HEADER, isAllowedExternalUrl, isTrustedRendererUrl, MIME_TYPES, resolveAssetPath, resolveIconRequest,
+  CSP_HEADER, isAllowedExternalUrl, isAllowedRemoteGuideUrl, isTrustedIpcSender, isTrustedRendererUrl, isTrustedWindowUrl, MIME_TYPES, resolveAssetPath, resolveIconRequest, resolveRendererRole,
   resolveTaskGuidePaths, resolveTaskGuideRequest, taskGuideResponse,
 } from '../src/protocol-assets.mjs'
 import maps from '../web/maps.json' with { type: 'json' }
@@ -534,8 +534,8 @@ test('窗口偏好仅写入已知有效字段，重启保留，损坏后使用�
   next.bounds.x = 0
   const result = store.update({ closeToTray: true, hotkeyEnabled: false, hotkey: 'G', maximized: 'no' })
   assert.deepEqual(result, {
-    bounds, maximized: true, alwaysOnTop: true, closeToTray: true, hotkeyEnabled: false, hotkey: 'Alt+F9',
-    taskLogAutoRefresh: true, taskCatalogAutoUpdate: false, priceAutoRefresh: true,
+    ...DEFAULT_WINDOW_PREFS, bounds, maximized: true, alwaysOnTop: true, closeToTray: true,
+    hotkeyEnabled: false, hotkey: 'Alt+F9',
   })
   assert.deepEqual(createWindowStateStore(file).load(), result)
   assert.deepEqual(readJson(file), result)
@@ -544,6 +544,31 @@ test('窗口偏好仅写入已知有效字段，重启保留，损坏后使用�
     writeFileSync(file, invalid)
     assert.deepEqual(store.load(), DEFAULT_WINDOW_PREFS)
   }
+})
+
+test('overlay preferences preserve legacy settings, clamp dimensions and opacity, and normalize hotkeys', (t) => {
+  const file = join(tempDir(t), 'window.json')
+  writeFileSync(file, JSON.stringify({ bounds: { width: 900, height: 700 }, hotkey: 'Alt+M' }))
+  const store = createWindowStateStore(file)
+  const loaded = store.load()
+  assert.deepEqual(loaded.overlayBounds, { width: 460, height: 380 })
+  assert.equal(loaded.overlayOpacity, 0.9)
+  const changed = store.update({
+    overlayBounds: { x: -120, y: 80, width: 100, height: 200 }, overlayOpacity: 0.876,
+    overlayClickThrough: true, overlayFollowRaid: false, overlayHotkeyEnabled: false,
+    overlayHotkey: 'option+n', overlayLockHotkey: 'control+shift+l',
+  })
+  assert.deepEqual(changed.overlayBounds, { x: -120, y: 80, width: 260, height: 260 })
+  assert.equal(changed.overlayOpacity, 0.88)
+  assert.equal(changed.overlayClickThrough, true)
+  assert.equal(changed.overlayFollowRaid, false)
+  assert.equal(changed.overlayHotkeyEnabled, false)
+  assert.equal(changed.overlayHotkey, 'Alt+N')
+  assert.equal(changed.overlayLockHotkey, 'Ctrl+Shift+L')
+  assert.equal(clampOverlayOpacity(-3), 0.5)
+  assert.equal(clampOverlayOpacity(2), 1)
+  assert.equal(clampOverlayOpacity(Infinity), 0.9)
+  assert.deepEqual(createWindowStateStore(file).load(), changed)
 })
 
 test('旧窗口设置默认自动刷新任务日志与报价、关闭任务目录自动更新，各偏好只接受布尔值', (t) => {
@@ -583,6 +608,21 @@ test('语义版本识别 v 前缀和预发布，忽略构建元数据并拒绝�
   }
   assert.equal(compareSemver('v1.2.3+20261221', '1.2.3+10'), 0)
   assert.equal(compareSemver('1.0.0-9007199254740992', '1.0.0-9007199254740993'), -1)
+})
+
+test('renderer roles and IPC trust require the expected main frame and role-specific URL', () => {
+  assert.equal(resolveRendererRole('app://guide/'), 'main')
+  assert.equal(resolveRendererRole('app://guide/index.html?x=1'), 'main')
+  assert.equal(resolveRendererRole('app://guide/overlay.html#map'), 'overlay')
+  for (const url of ['app://guide/app.js', 'app://guide/other.html', 'https://guide/']) assert.equal(resolveRendererRole(url), null)
+  assert.equal(isTrustedWindowUrl('app://guide/index.html', 'main'), true)
+  assert.equal(isTrustedWindowUrl('app://guide/overlay.html', 'main'), false)
+  assert.equal(isTrustedWindowUrl('app://guide/overlay.html', 'overlay'), true)
+  const frame = { url: 'app://guide/overlay.html' }
+  assert.equal(isTrustedIpcSender({ senderFrame: frame, expectedFrame: frame, role: 'overlay' }), true)
+  assert.equal(isTrustedIpcSender({ senderFrame: frame, expectedFrame: { url: frame.url }, role: 'overlay' }), false)
+  assert.equal(isTrustedIpcSender({ senderFrame: frame, expectedFrame: frame, role: 'main' }), false)
+  assert.equal(isTrustedIpcSender({ senderFrame: null, expectedFrame: frame, role: 'overlay' }), false)
 })
 
 const releaseUrl = 'https://github.com/CertainBy/Tarkov-Guide/releases/tag/v0.2.0'
@@ -673,7 +713,23 @@ test('物品图标仅接受同源、单层、精确 ID 的 WEBP 路径，CSP 不
     assert.equal(resolveIconRequest('app://guide/icons/' + name), null, name)
   }
   assert.equal(CSP_HEADER,
-    "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+    "default-src 'self'; img-src 'self' blob: data: https://static.wikia.nocookie.net; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+  for (const url of [
+    'https://static.wikia.nocookie.net/escapefromtarkov/images/a/ab/Scene.jpg',
+  ]) assert.equal(isAllowedRemoteGuideUrl(url), true)
+  for (const url of [null, 'http://static.wikia.nocookie.net/a.jpg', 'https://evil.example/a.jpg',
+    'https://user:pass@static.wikia.nocookie.net/a.jpg', 'https://static.wikia.nocookie.net/',
+    'https://static.wikia.nocookie.net:444/a.jpg', 'https://static.wikia.nocookie.net/a\\b.jpg',
+    'https://static.wikia.nocookie.net/a.jpg\n']) assert.equal(isAllowedRemoteGuideUrl(url), false)
+})
+
+test('onlineTaskGuides defaults to disabled and persists boolean updates', (t) => {
+  const file = join(tempDir(t), 'window.json')
+  const store = createWindowStateStore(file)
+  assert.equal(store.load().onlineTaskGuides, false)
+  assert.equal(store.update({ onlineTaskGuides: true }).onlineTaskGuides, true)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).onlineTaskGuides, true)
+  assert.equal(createWindowStateStore(file).load().onlineTaskGuides, true)
 })
 
 test('攻略协议只解析同源索引和零到一层子目录中的小写 WebP 路径', () => {

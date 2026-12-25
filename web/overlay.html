@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0e1416" />
+    <title>Tarkov-Guide 悬浮地图</title>
+    <link rel="stylesheet" href="overlay.css" />
+    <link rel="icon" href="logo.svg" />
+  </head>
+  <body class="overlay-body">
+    <header class="overlay-bar" id="overlayBar">
+      <div class="overlay-drag" id="overlayDrag" title="按住拖动悬浮窗位置">
+        <span class="overlay-dot" aria-hidden="true"></span>
+        <strong id="overlayMapName">中心区</strong>
+        <span class="overlay-floor-pill" id="overlayFloorPill" hidden></span>
+      </div>
+      <div class="overlay-controls" id="overlayControls">
+        <button
+          type="button"
+          class="ov-btn"
+          id="ovFloorBtn"
+          data-ov="floor-next"
+          title="切换楼层"
+          aria-label="切换楼层"
+          hidden
+        ></button>
+        <button
+          type="button"
+          class="ov-btn"
+          id="ovFollowBtn"
+          data-ov="toggle-follow"
+          title="战局自动跟随"
+          aria-label="切换战局跟随"
+          aria-pressed="true"
+        ></button>
+        <label class="ov-opacity" title="调节悬浮窗透明度 (50%–100%)">
+          <input
+            id="ovOpacity"
+            type="range"
+            min="50"
+            max="100"
+            step="5"
+            value="90"
+            aria-label="悬浮窗透明度"
+          />
+          <output id="ovOpacityVal" for="ovOpacity">90%</output>
+        </label>
+        <button
+          type="button"
+          class="ov-btn"
+          id="ovLockBtn"
+          data-ov="toggle-lock"
+          title="切换鼠标穿透 (Alt+L)"
+          aria-label="切换鼠标穿透"
+          aria-pressed="false"
+        ></button>
+        <button
+          type="button"
+          class="ov-btn"
+          id="ovMainBtn"
+          data-ov="focus-main"
+          title="切回主窗口"
+          aria-label="切回主窗口"
+        ></button>
+        <button
+          type="button"
+          class="ov-btn ov-close"
+          id="ovHideBtn"
+          data-ov="hide"
+          title="隐藏悬浮窗 (Alt+N)"
+          aria-label="隐藏悬浮窗"
+        ></button>
+      </div>
+    </header>
+    <main class="overlay-stage" id="map" aria-label="悬浮战术地图">
+      <canvas id="terrain"></canvas>
+      <div id="field">
+        <div id="base"></div>
+        <svg id="lines" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div id="markers"></div>
+      <div class="ov-compass" id="ovCompass" aria-hidden="true">
+        <span>N</span>
+        <svg width="16" height="24" viewBox="0 0 24 38">
+          <path fill="#f6c758" d="M12 1 22 22 12 17 2 22Z" />
+          <path fill="#83928d" d="M12 37 22 22 12 26 2 22Z" />
+        </svg>
+      </div>
+      <div class="ov-zoom" id="ovZoom">
+        <button type="button" class="ov-btn" data-ov="fit" title="适应窗口" aria-label="适应窗口"></button>
+        <button type="button" class="ov-btn" data-ov="zoom-in" title="放大" aria-label="放大"></button>
+        <button type="button" class="ov-btn" data-ov="zoom-out" title="缩小" aria-label="缩小"></button>
+      </div>
+      <div class="ov-hud-bottom">
+        <output id="ovCoords" class="ov-coords" hidden></output>
+        <span id="scale" class="ov-scale"></span>
+      </div>
+      <div id="ovLockBanner" class="ov-lock-banner" role="status" hidden></div>
+    </main>
+    <script src="overlay.js" type="module"></script>
+  </body>
+</html>

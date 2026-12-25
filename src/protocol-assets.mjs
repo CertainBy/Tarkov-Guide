@@ -2,7 +2,14 @@ import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 export const CSP_HEADER =
-  "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+  "default-src 'self'; img-src 'self' blob: data: https://static.wikia.nocookie.net; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+
+export function isAllowedRemoteGuideUrl(urlString) {
+  if (typeof urlString !== 'string' || /[\0-\x1f\x7f-\x9f\\]/.test(urlString) || !URL.canParse(urlString)) return false
+  const url = new URL(urlString)
+  return url.protocol === 'https:' && url.hostname === 'static.wikia.nocookie.net' &&
+    !url.port && !url.username && !url.password && url.pathname.length > 1
+}
 
 export const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -98,4 +105,20 @@ export function isAllowedExternalUrl(urlString) {
 
 export function isTrustedRendererUrl(urlString) {
   return !!guideUrl(urlString)
+}
+
+export function resolveRendererRole(urlString) {
+  const url = guideUrl(urlString)
+  if (!url) return null
+  if (url.pathname === '/overlay.html') return 'overlay'
+  if (url.pathname === '/' || url.pathname === '/index.html') return 'main'
+  return null
+}
+
+export function isTrustedWindowUrl(urlString, role) {
+  return resolveRendererRole(urlString) === role
+}
+
+export function isTrustedIpcSender({ senderFrame, expectedFrame, role } = {}) {
+  return Boolean(senderFrame && expectedFrame && senderFrame === expectedFrame && isTrustedWindowUrl(senderFrame.url, role))
 }

@@ -10,7 +10,7 @@
     "start": "electron .",
     "icons": "node scripts/generate-icons.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
-    "test:browser": "node tests/browser.mjs && node tests/reference-browser.mjs && node tests/price-icons-browser.mjs && node tests/folder-browser.mjs && node tests/sync-browser.mjs && node tests/task-guides-browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/reference-browser.mjs && node tests/price-icons-browser.mjs && node tests/folder-browser.mjs && node tests/sync-browser.mjs && node tests/task-guides-browser.mjs && node tests/overlay-browser.mjs",
     "test:e2e": "npm run test:browser",
     "guide:import": "python scripts/import-task-guide.py",
     "guide:validate": "node scripts/validate-task-guides.mjs",

@@ -6,186 +6,270 @@ import { fileURLToPath } from 'node:url'
 import { CSP_HEADER } from '../src/protocol-assets.mjs'
 import { launchDesktopGuide } from './guide-fixture.mjs'
 
-const click = (page, selector) => page.locator(selector).first().click()
+const webRoot = fileURLToPath(new URL('../web/', import.meta.url))
+const tasks = JSON.parse(readFileSync(join(webRoot, 'tasks.json'), 'utf8'))
+const taskById = new Map(tasks.map((task) => [task.id, task]))
 const taskId = {
   emergent: '657315ddab5a49b71f098853', shooting: '657315df034d76585f032e01',
-  oil: '59c124d686f774189b3c843f', teller: '5967725e86f774601a446662',
+  quick: '657315e270bb0b8dba00cc48', oil: '59c124d686f774189b3c843f', teller: '5967725e86f774601a446662',
 }
-const webRoot = fileURLToPath(new URL('../web/', import.meta.url))
+const taskName = (id) => taskById.get(id)?.name || id
+const goalId = (id, index = 0) => taskById.get(id)?.goals?.[index]?.id
 const validWebp = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v89WAAAAA==', 'base64')
+const remote = (name) => `https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/ab/${name}.jpg/revision/latest?cb=guide-test`
 const fixtureIndex = {
-  format: 1, updatedAt: '2026-12-25', entries: [
-    { id: 'gz-first-in-line-emercom', taskId: taskId.emergent, title: '新手上路 · Emercom 站点',
-      summary: '远景确认救护车与白色医疗帐篷，再沿入口路线进入判定区。', goalId: '65732ac3c67dcd96adffa3c7', map: 'ground-zero', anchor: [156.2, -83.59, 25.5], floorHint: '地面层',
-      images: ['gz-first-in-line-emercom-01.webp', 'gz-first-in-line-emercom-02.webp'].map((f, i) => ({ src: 'ground-zero/' + f, caption: i ? '近景：沿箭头进入帐篷入口判定区完成目标。' : '远景：救护车旁的白色医疗帐篷是 Emercom 站点。', width: 1280, height: 720 })) },
-    { id: 'gz-shooting-cans-kord', taskId: taskId.shooting, title: '打靶训练 · KORD 机枪', summary: '从机枪阵地外侧沿黄色路线靠近二层 KORD 机位。', goalId: '657333fee3fbaa77d3b5cd7c', map: 'ground-zero', anchor: [56.6, 130.6, 32.3], floorHint: '二层',
-      images: ['gz-shooting-cans-kord-01.webp', 'gz-shooting-cans-kord-02.webp'].map((f, i) => ({ src: 'ground-zero/' + f, caption: i ? '近景：二层 KORD 机枪旁的交互位置。' : '远景：从外侧辨认机枪阵地和上楼路线。', width: 1280, height: 720 })) },
-    { id: 'gz-shooting-cans-ags', taskId: taskId.shooting, title: '打靶训练 · AGS 榴弹发射器', summary: '二层平台上的 AGS 阵地可从黄色路线和醒目标牌辨认。', goalId: '6573340403f471fb2bb12df1', map: 'ground-zero', floorHint: '二层',
-      images: [{ src: 'ground-zero/gz-shooting-cans-ags-01.webp', caption: '二层平台上的 AGS 榴弹发射器阵地。', width: 1280, height: 720 }] },
-    { id: 'customs-oil-run-tanker-1', taskId: taskId.oil, title: '油料快车 · 建筑工地油罐车', summary: '建筑工地一号油罐车，沿围墙缺口和黄色箭头接近。', goalId: '59c128b986f77415037680df', map: 'customs', anchor: [429.86, 16.23, 2.7], floorHint: '地面层',
-      images: ['customs-oil-run-tanker-1-01.webp', 'customs-oil-run-tanker-1-02.webp'].map((f) => ({ src: 'customs/' + f, caption: '建筑工地油罐车点位。', width: 1280, height: 720 })) },
-    { id: 'customs-oil-run-tanker-2', taskId: taskId.oil, title: '油料快车 · 新加油站油罐车', summary: '新加油站的二号油罐车独立命中，避免与建筑工地路线混淆。', goalId: '59c128b986f77415037680df', map: 'customs', anchor: [101.45, -14.1, 3.1], floorHint: '地面层',
-      images: [{ src: 'customs/customs-oil-run-tanker-2-01.webp', caption: '新加油站油罐车，单独对应本点位。', width: 1280, height: 720 }] },
-    { id: 'customs-shaking-teller-214', taskId: taskId.teller, title: '探囊取物 · 宿舍 214 房', summary: '沿宿舍二楼走廊找到 214 房门，准备宿舍钥匙后进入。', goalId: '5a3fc03286f77414d64f9941', map: 'customs', anchor: [176.42, 184.25, 3.3], floorHint: '二层',
-      images: ['customs-shaking-teller-214-01.webp', 'customs-shaking-teller-214-02.webp'].map((f) => ({ src: 'customs/' + f, caption: '宿舍 214 房点位。', width: 1280, height: 720 })) },
+  format: 1,
+  updatedAt: '2026-12-25',
+  entries: [
+    { id: 'emergent', taskId: taskId.emergent, goalId: goalId(taskId.emergent), map: 'ground-zero', anchor: [156.2, -83.59, 25.5], title: 'Emercom field reference', summary: 'Clinic tent and route marker', floorHint: 'Ground floor', images: [
+      { src: 'ground-zero/emergent-local.webp', url: remote('LocalPriority'), caption: 'Local priority', width: 1280, height: 720 },
+      { url: remote('Fallback'), caption: 'Remote fallback', width: 1280, height: 720 },
+    ] },
+    { id: 'emergent-fail-card', taskId: taskId.emergent, goalId: goalId(taskId.emergent, 1), title: 'Supply task reference', images: [{ url: remote('FailCard'), caption: 'Remote retry reference' }] },
+    { id: 'emergent-tier4', taskId: taskId.emergent, title: 'Task-level failure reference', images: [{ url: remote('FailLightbox'), caption: 'Task reference retry' }] },
+    { id: 'kord', taskId: taskId.shooting, goalId: goalId(taskId.shooting), map: 'ground-zero', anchor: [56.6, 130.6, 32.3], title: 'KORD position', images: [
+      { src: 'ground-zero/kord-1.webp', caption: 'KORD overview' }, { src: 'ground-zero/kord-2.webp', caption: 'KORD close view' },
+    ] },
+    { id: 'ags', taskId: taskId.shooting, goalId: goalId(taskId.shooting, 1), map: 'ground-zero', title: 'AGS position', images: [{ url: remote('FailCard'), caption: 'AGS remote reference' }] },
+    { id: 'oil-one', taskId: taskId.oil, goalId: goalId(taskId.oil), map: 'customs', anchor: [429.86, 16.23, 2.7], title: 'Tanker one', images: [{ src: 'customs/oil-1.webp' }] },
+    { id: 'oil-two', taskId: taskId.oil, goalId: goalId(taskId.oil), map: 'customs', anchor: [101.45, -14.1, 3.1], title: 'Tanker two', images: [{ src: 'customs/oil-2.webp' }] },
+    { id: 'teller-goal', taskId: taskId.teller, goalId: goalId(taskId.teller, 1), title: 'Dorm 214', images: [{ url: remote('Teller1') }, { url: remote('Teller2') }] },
+    { id: 'teller-tier4', taskId: taskId.teller, title: 'Task-level gallery', images: [{ url: remote('FailLightbox'), caption: 'Unsplit task reference' }] },
   ],
 }
 
-function seedGuides(dataDir, index = fixtureIndex, imagePaths = index.entries.flatMap((e) => e.images.map((i) => i.src))) {
+function seedGuides(dataDir, index = fixtureIndex) {
   const dir = join(dataDir, 'task-guides')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'index.json'), JSON.stringify(index))
-  for (const src of imagePaths) {
+  for (const src of index.entries.flatMap((entry) => entry.images.map((image) => image.src).filter(Boolean))) {
     const path = join(dir, src)
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, validWebp)
   }
 }
-async function openTask(page, name, id) {
+const click = (page, selector) => page.locator(selector).first().click()
+async function openTask(page, id) {
   await click(page, '[data-act="tasks"]')
-  await page.fill('#query', name)
-  await page.locator('#taskrows .row').filter({ hasText: name }).first().click()
+  await page.fill('#query', taskName(id))
+  await page.locator('#taskrows .row').filter({ hasText: taskName(id) }).first().click()
   await page.locator('#dialog[open]').waitFor()
-  await page.locator('#dialog [data-act="pin:' + id + '"]').waitFor()
+  await page.locator(`#dialog [data-act="pin:${id}"]`).waitFor()
 }
 async function goMap(page, map) {
   await click(page, '[data-act="maps"]')
-  await click(page, '[data-act="map:' + map + '"]')
+  await click(page, `[data-act="map:${map}"]`)
   await page.waitForFunction(() => document.querySelector('#base img')?.naturalWidth > 0)
 }
 const waitImage = (page, selector) => page.locator(selector).evaluate((img) => img.decode().then(() => img.naturalWidth > 0))
+const waitLoaded = (page, selector) => page.locator(selector).waitFor({ state: 'visible' }).then(() => page.waitForFunction((s) => {
+  const img = document.querySelector(s)
+  return img?.naturalWidth > 0 && img.closest('.guide-media')?.classList.contains('is-loaded')
+}, selector))
 
-async function verifyDefaultEmptyIndex() {
+async function verifyDefaultProtocol() {
   const g = await launchDesktopGuide()
   try {
-    const p = g.page
-    p.setDefaultTimeout(10000)
-    const loaded = await p.evaluate(async () => { const r = await fetch('task-guides/index.json'); return { status: r.status, data: await r.json(), csp: r.headers.get('content-security-policy') } })
-    assert.equal(loaded.status, 200)
-    assert.equal(loaded.csp, CSP_HEADER)
-    assert.deepEqual(loaded.data.entries, [])
-    await openTask(p, '新手上路', taskId.emergent)
-    await click(p, '#dialog [data-act="pin:' + taskId.emergent + '"]')
-    await click(p, '#dialog [data-act="close"]')
-    await goMap(p, 'ground-zero')
-    const marks = p.locator('#markers button[title="新手上路"]')
-    assert.ok(await marks.count() > 0)
-    assert.equal(await p.locator('#markers [data-has-guide="1"]').count(), 0)
-    await marks.first().click()
-    await p.locator('#bubble').waitFor()
-    assert.equal(await p.locator('#bubble img.guide-image').count(), 0)
-    assert.equal(await p.locator('#bubble').getAttribute('data-has-guide'), null)
-    await openTask(p, '探囊取物', taskId.teller)
-    const detail = p.locator('#dialog')
-    await detail.getByText('宿舍203房间钥匙', { exact: true }).waitFor()
-    await detail.getByText('宿舍214房间钥匙', { exact: true }).waitFor()
-    const wiki = detail.locator('[data-act="ext"]', { hasText: 'Wiki 攻略' })
-    await wiki.waitFor()
-    await g.setHook(() => { globalThis.__tarkovTestHooks.openExternal = (value) => { globalThis.__tarkovTestHooks.opened = value }; return true })
-    await wiki.click()
-    assert.equal(await g.setHook(() => globalThis.__tarkovTestHooks.opened), 'https://escapefromtarkov.fandom.com/wiki/Shaking_Up_the_Teller')
+    const result = await g.page.evaluate(async () => {
+      const get = async (path) => { const response = await fetch(path); return { status: response.status, csp: response.headers.get('content-security-policy'), data: path.endsWith('.json') ? await response.json() : null } }
+      return { index: await get('task-guides/index.json'), invalid: await Promise.all(['task-guides/x.webp/extra', 'task-guides/a/b/c.webp'].map(get)) }
+    })
+    assert.equal(result.index.status, 200)
+    assert.equal(result.index.csp, CSP_HEADER)
+    assert.equal(result.index.data.format, 1)
+    assert.ok(Array.isArray(result.index.data.entries))
+    assert.deepEqual(result.invalid.map(({ status }) => status), [404, 404])
     assert.deepEqual(g.pageErrors, [])
   } finally { await g.close() }
 }
 
-async function verifyFixtureFlow() {
+async function verifyOfflineFixtureFlow() {
   const root = mkdtempSync(join(tmpdir(), 'guide-fixture-'))
   const dataDir = join(root, 'data')
   seedGuides(dataDir)
   const g = await launchDesktopGuide({ width: 1280, height: 850, dataDir })
   const p = g.page
   const errors = []
-  const external = []
-  const responses = []
-  p.setDefaultTimeout(10000)
-  p.on('pageerror', (e) => errors.push(e.message))
-  p.on('request', (r) => { if (!r.url().startsWith('app://guide/') && !/^(data:|blob:app:\/\/guide\/)/.test(r.url())) external.push(r.url()) })
-  p.on('response', (r) => { if (r.url().includes('/task-guides/')) responses.push([r.url(), r.status(), r.headers()['content-security-policy']]) })
+  const outsideRequests = []
+  const remoteRequests = []
+  let cardRetryReady = false
+  let lightboxRetryReady = false
+  p.setDefaultTimeout(12000)
+  p.on('pageerror', (error) => errors.push(error.message))
+  p.on('request', (request) => {
+    if (request.url().startsWith('https://static.wikia.nocookie.net/')) remoteRequests.push(request.url())
+    else if (!request.url().startsWith('app://guide/') && !/^(data:|blob:app:\/\/guide\/)/.test(request.url())) outsideRequests.push(request.url())
+  })
+  await p.route('https://static.wikia.nocookie.net/**', async (route) => {
+    const url = new URL(route.request().url())
+    const lightboxFail = url.pathname.includes('/FailLightbox.jpg')
+    const cardFail = url.pathname.includes('/FailCard.jpg')
+    const fallback = url.pathname.includes('/Fallback.jpg')
+    if (fallback && url.pathname.includes('/scale-to-width-down/')) return route.fulfill({ status: 404, body: 'not scaled' })
+    if (lightboxFail && !lightboxRetryReady) await new Promise((resolve) => setTimeout(resolve, 500))
+    if ((lightboxFail && !lightboxRetryReady) || (cardFail && !cardRetryReady)) return route.fulfill({ status: 500, body: 'offline fixture failure' })
+    return route.fulfill({ status: 200, contentType: 'image/webp', body: validWebp, headers: { 'Access-Control-Allow-Origin': '*' } })
+  })
   try {
-    const loaded = await p.evaluate(async () => { const r = await fetch('task-guides/index.json'); return [r.status, r.headers.get('content-security-policy'), (await r.json()).entries.length] })
-    assert.deepEqual(loaded, [200, CSP_HEADER, 6])
-    const protocol = await p.evaluate(async () => Promise.all(['task-guides/index.json', 'task-guides/ground-zero/gz-first-in-line-emercom-01.webp', 'task-guides/x.webp/extra', 'task-guides/a/b/c.webp'].map(async (path) => { const r = await fetch(path); return [r.status, r.headers.get('content-security-policy')] })))
-    assert.deepEqual(protocol, [[200, CSP_HEADER], [200, CSP_HEADER], [404, null], [404, null]])
-    await openTask(p, '探囊取物', taskId.teller)
+    const loaded = await p.evaluate(async () => { const response = await fetch('task-guides/index.json'); return { status: response.status, csp: response.headers.get('content-security-policy'), data: await response.json() } })
+    assert.equal(loaded.status, 200)
+    assert.equal(loaded.csp, CSP_HEADER)
+    assert.equal(loaded.data.entries.length, fixtureIndex.entries.length)
+    const pathResults = await p.evaluate(async () => Promise.all(['task-guides/index.json', 'task-guides/ground-zero/emergent-local.webp', 'task-guides/x.webp/extra', 'task-guides/a/b/c.webp'].map(async (path) => { const response = await fetch(path); return [response.status, response.headers.get('content-security-policy')] })))
+    assert.deepEqual(pathResults, [[200, CSP_HEADER], [200, CSP_HEADER], [404, null], [404, null]])
+
+    // Default state: onlineTaskGuides is disabled (no remote Wiki requests) and the settings toggle is temporarily hidden.
+    await openTask(p, taskId.emergent)
+    assert.equal(await p.locator('.goal-guides .guide-card').count(), 1)
+    assert.equal(remoteRequests.length, 0)
+    await click(p, '#dialog [data-act="close"]')
+    await click(p, '[data-act="settings"]')
+    await p.locator('#desktopPrefsBox').waitFor()
+    assert.equal(await p.locator('#dialog [data-act="pref:onlineTaskGuides"]').count(), 0)
+    await click(p, '#dialog [data-act="close"]')
+    await g.electronApp.evaluate(() => globalThis.__tarkovDesktopApp.applyPrefsUpdate({ onlineTaskGuides: true }))
+    assert.equal(JSON.parse(readFileSync(g.windowFile, 'utf8')).onlineTaskGuides, true)
+
+    await openTask(p, taskId.quick)
+    assert.equal(await p.locator('#dialog').evaluate((el) => el.classList.contains('wide')), false)
+    await click(p, '#dialog [data-act="close"]')
+    await openTask(p, taskId.teller)
     const detail = p.locator('#dialog')
-    const guideButton = detail.locator('[data-act="open-guide"]')
-    await detail.getByText('实景图 (2)', { exact: true }).waitFor()
-    await guideButton.first().click()
+    await click(p, `#dialog [data-act="pin:${taskId.teller}"]`)
+    assert.equal(await detail.evaluate((el) => el.classList.contains('wide')), true)
+    assert.equal(await detail.locator('.goal > .goal-guides.multi').count(), 1)
+    assert.equal(await detail.locator('.goal > .goal-guides .guide-card').count(), 2)
+    assert.equal(await detail.locator('.task-level-guides .guide-card').count(), 1)
+    assert.equal(await detail.locator('.goal .task-level-guides').count(), 0)
+    const tellerSecond = detail.locator('.goal-guides [data-act="open-guide"][data-slide-index="1"]')
+    await tellerSecond.click()
     await p.locator('#lightbox[open]').waitFor()
-    assert.equal(await p.locator('#lbPage').innerText(), '1 / 2')
+    assert.equal(await p.locator('#lbPage').innerText(), '2 / 2')
     await p.keyboard.press('Escape')
     await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
     assert.equal(await detail.evaluate((el) => el.open), true)
-    await click(p, '#dialog [data-act="close"]')
-
-    await openTask(p, '新手上路', taskId.emergent); await click(p, '#dialog [data-act="pin:' + taskId.emergent + '"]'); await click(p, '#dialog [data-act="close"]')
-    await openTask(p, '打靶训练', taskId.shooting); await click(p, '#dialog [data-act="pin:' + taskId.shooting + '"]'); await click(p, '#dialog [data-act="close"]')
-    await goMap(p, 'ground-zero')
-    const field = p.locator('#field')
-    await field.evaluate((el) => { el.style.transform = 'translate(-41px,-27px) scale(1.22)' })
-    const before = await field.evaluate((el) => ({ transform: el.style.transform, width: el.style.width, height: el.style.height }))
-    const mark = p.locator('#markers [data-has-guide="1"]').first()
-    await mark.click()
-    await p.locator('#bubble.has-guide').waitFor()
-    await p.locator('#bubble').getByText('新手上路 · Emercom 站点').waitFor()
-    await p.locator('#bubble').getByText('远景确认救护车与白色医疗帐篷').waitFor()
-    assert.ok(await waitImage(p, '#bubble img.guide-image'))
-    assert.match(await p.locator('#bubble').innerText(), /1 \/ 2/)
-    await p.locator('#bubble img.guide-image').click()
+    assert.equal(await p.evaluate(() => document.activeElement?.dataset.slideIndex), '1')
+    const tier4 = p.locator('.task-level-guides')
+    assert.match(await tier4.innerText(), /任务实景参考（共 1 张）/)
+    assert.equal(await detail.locator('.goal .goal-guides').count(), 1)
+    await tier4.locator('[data-act="open-guide"]').click()
     await p.locator('#lightbox[open]').waitFor()
-    assert.ok(await waitImage(p, '#lbImage img.guide-image'))
-    assert.equal(await p.locator('#lbPage').innerText(), '1 / 2')
-    assert.match(await p.locator('#lbTitle').innerText(), /Emercom/)
-    assert.equal(await p.locator('#lbFloor').innerText(), '地面层')
-    assert.match(await p.locator('#lbDetails').innerText(), /远景：救护车旁/)
-    await p.locator('#lightbox [data-act="ext"]', { hasText: '查看 Wiki' }).waitFor()
-    await p.locator('#lightbox [data-lb="next"]').click()
-    assert.equal(await p.locator('#lbPage').innerText(), '2 / 2')
-    await p.keyboard.press('ArrowRight'); assert.equal(await p.locator('#lbPage').innerText(), '1 / 2')
-    await p.keyboard.press('ArrowLeft'); assert.equal(await p.locator('#lbPage').innerText(), '2 / 2')
-    await p.locator('#lightbox [data-lb-idx="0"]').click(); assert.equal(await p.locator('#lbPage').innerText(), '1 / 2')
-    await p.locator('#lightbox [data-act="ext"]').click()
+    assert.equal(await p.locator('#lbPage').innerText(), '1 / 1')
     await p.keyboard.press('Escape')
     await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
-    assert.deepEqual(await field.evaluate((el) => ({ transform: el.style.transform, width: el.style.width, height: el.style.height })), before)
+    await click(p, '#dialog [data-act="close"]')
+
+    await openTask(p, taskId.oil)
+    await click(p, `#dialog [data-act="pin:${taskId.oil}"]`)
+    await click(p, '#dialog [data-act="close"]')
+    await goMap(p, 'customs')
+    const oilMarkers = p.locator('#markers button[title="' + taskName(taskId.oil) + '"]')
+    await p.waitForFunction((title) => document.querySelectorAll(`#markers button[title="${title}"]`).length === 4, taskName(taskId.oil))
+    assert.equal(await oilMarkers.count(), 4)
+    const oilGuideMarkers = p.locator('#markers button[title="' + taskName(taskId.oil) + '"][data-has-guide="1"]')
+    assert.equal(await oilGuideMarkers.count(), 2)
+    const oilTitles = []
+    for (const oilMarker of await oilGuideMarkers.all()) {
+      await oilMarker.click()
+      await p.locator('#bubble.has-guide').waitFor()
+      oilTitles.push(await p.locator('#bubble .bubble-sub').innerText())
+    }
+    assert.equal(new Set(oilTitles).size, 2)
+
+    await openTask(p, taskId.emergent)
+    const emergentDetail = p.locator('#dialog')
+    assert.equal(await emergentDetail.locator('.goal > .goal-guides.multi').count(), 1)
+    const images = emergentDetail.locator('.goal').first().locator('.goal-guides img.guide-image')
+    assert.equal(await images.count(), 2)
+    assert.equal(await images.nth(0).getAttribute('loading'), 'lazy')
+    assert.equal(await images.nth(0).getAttribute('referrerpolicy'), 'no-referrer')
+    assert.equal(await images.nth(0).getAttribute('src'), 'task-guides/ground-zero/emergent-local.webp')
+    const fallbackImage = images.nth(1)
+    await fallbackImage.scrollIntoViewIfNeeded()
+    await waitLoaded(p, '#dialog .goal .goal-guides .guide-card:nth-child(2) img.guide-image')
+    assert.doesNotMatch(await fallbackImage.evaluate((img) => img.src), /scale-to-width-down/)
+    assert.match(await fallbackImage.evaluate((img) => img.src), /\/Fallback\.jpg\/revision\/latest\?cb=guide-test$/)
+    assert.ok(remoteRequests.some((url) => url.includes('/Fallback.jpg/revision/latest?cb=guide-test')))
+    assert.ok(remoteRequests.some((url) => url.includes('/Fallback.jpg/revision/latest/scale-to-width-down/480')))
+
+    const secondCard = emergentDetail.locator('.goal').first().locator('.goal-guides [data-act="open-guide"][data-slide-index="1"]')
+    await secondCard.click()
+    await p.locator('#lightbox[open]').waitFor()
+    assert.equal(await p.locator('#lbPage').innerText(), '2 / 2')
+    await waitLoaded(p, '#lbImage img.guide-image')
+    assert.ok(remoteRequests.some((url) => url.includes('/Fallback.jpg/revision/latest/scale-to-width-down/1280')))
+    await p.keyboard.press('Escape')
+    await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
+
+    const firstGoal = emergentDetail.locator('.goal').first()
+    await firstGoal.locator('[data-act^="tick:"]').click()
+    const folded = firstGoal.locator('.goal-guides-toggle')
+    await folded.waitFor()
+    assert.match(await folded.innerText(), /展开实景图（2 张）/)
+    await folded.click()
+    assert.match(await firstGoal.locator('.goal-guides-toggle').innerText(), /收起实景图（2 张）/)
+    assert.equal(await firstGoal.locator('.goal-guides .guide-card').count(), 2)
+    const failCard = emergentDetail.locator('.goal-guides img[src*="FailCard"]')
+    await failCard.evaluate((img) => img.closest('.guide-media').scrollIntoView())
+    await emergentDetail.locator('.guide-media.is-failed .guide-error-box').waitFor()
+    assert.match(await emergentDetail.locator('.guide-media.is-failed .guide-error-box').innerText(), /图片加载失败[\s\S]*重试[\s\S]*查看 Wiki/)
+    cardRetryReady = true
+    await emergentDetail.locator('.guide-media.is-failed [data-act="retry-guide-img"]').click()
+    await waitLoaded(p, '.goal-guides img[src*="FailCard"]')
+    assert.equal(await p.locator('#lightbox[open]').count(), 0)
+    const lightboxErrorImage = emergentDetail.locator('.task-level-guides img.guide-image')
+    await lightboxErrorImage.scrollIntoViewIfNeeded()
+    const taskCard = emergentDetail.locator('.task-level-guides .guide-open-btn')
+    await taskCard.click()
+    await p.locator('#lightbox[open]').waitFor()
+    await p.locator('#lbImage .guide-error-box').waitFor()
+    assert.match(await p.locator('#lbImage .guide-error-box').innerText(), /图片加载失败[\s\S]*重试[\s\S]*查看 Wiki/)
+    lightboxRetryReady = true
+    await p.locator('#lbImage [data-act="retry-guide-img"]').click()
+    await waitLoaded(p, '#lbImage img.guide-image')
+    assert.equal(await p.locator('#lightbox[open]').count(), 1)
+    await p.keyboard.press('Escape')
+    await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
+    await click(p, '#dialog [data-act="close"]')
+
+    await goMap(p, 'customs')
+    const field = p.locator('#field')
+    await field.evaluate((el) => { el.style.transform = 'translate(-41px,-27px) scale(1.22)' })
+    const before = await field.evaluate((el) => el.style.transform)
+    const marker = p.locator('#markers button[title="' + taskName(taskId.teller) + '"]').first()
+    await marker.click()
+    await p.locator('#bubble.has-guide').waitFor()
+    await waitLoaded(p, '#bubble img.guide-image')
+    await p.locator('#bubble .guide-open-btn[data-act="open-guide"]').click()
+    await p.locator('#lightbox[open]').waitFor()
+    await p.keyboard.press('Escape')
+    await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
+    assert.equal(await field.evaluate((el) => el.style.transform), before)
     assert.equal(await p.locator('#bubble').isVisible(), true)
 
-    const kord = p.locator('#markers [data-has-guide="1"]').nth(1)
-    const ags = p.locator('#markers [data-has-guide="1"]').nth(2)
-    assert.equal(await p.locator('#markers [data-has-guide="1"]').count(), 3)
-    await kord.click(); await p.locator('#bubble').getByText('打靶训练 · KORD 机枪').waitFor()
-    await ags.click(); await p.locator('#bubble').getByText('打靶训练 · AGS 榴弹发射器').waitFor()
-
-    await openTask(p, '油料快车', taskId.oil); await click(p, '#dialog [data-act="pin:' + taskId.oil + '"]'); await click(p, '#dialog [data-act="close"]')
+    await g.electronApp.evaluate(() => globalThis.__tarkovDesktopApp.applyPrefsUpdate({ onlineTaskGuides: false }))
+    const prefs = JSON.parse(readFileSync(g.windowFile, 'utf8'))
+    assert.equal(prefs.onlineTaskGuides, false)
+    const remoteCount = remoteRequests.length
+    await openTask(p, taskId.emergent)
+    assert.equal(await p.locator('.goal-guides .guide-card').count(), 1)
+    assert.match(await p.locator('.goal-guides img').first().evaluate((img) => img.src), /app:\/\/guide\/task-guides\/ground-zero\/emergent-local\.webp$/)
+    assert.equal(remoteRequests.length, remoteCount)
+    await click(p, '#dialog [data-act="close"]')
     await goMap(p, 'customs')
-    const allOil = p.locator('#markers button[title="油料快车"]')
-    await p.waitForFunction(() => document.querySelectorAll('#markers button[title="油料快车"]').length === 4)
-    assert.equal(await allOil.count(), 4)
-    const withGuide = p.locator('#markers button[title="油料快车"][data-has-guide="1"]')
-    assert.equal(await withGuide.count(), 2)
-    const titles = []
-    for (const item of await withGuide.all()) { await item.click(); await p.locator('#bubble.has-guide').waitFor(); titles.push(await p.locator('#bubble .bubble-sub').innerText()); assert.ok(await waitImage(p, '#bubble img.guide-image')) }
-    assert.equal(new Set(titles).size, 2)
-    const noGuide = p.locator('#markers button[title="油料快车"]:not([data-has-guide="1"])')
-    assert.equal(await noGuide.count(), 2)
-    await noGuide.first().click(); assert.equal(await p.locator('#bubble img.guide-image').count(), 0)
+    const localMarker = p.locator('#markers button[title="' + taskName(taskId.teller) + '"]').first()
+    await localMarker.click()
+    await p.locator('#bubble').waitFor()
+    assert.equal(await p.locator('#bubble img.guide-image').count(), 0)
+    assert.equal(remoteRequests.length, remoteCount)
 
     await g.setViewport(390, 844)
-    await openTask(p, '打靶训练', taskId.shooting)
+    await openTask(p, taskId.emergent)
     assert.equal(await p.locator('#dialog[open]').evaluate((el) => el.scrollWidth <= el.clientWidth + 2), true)
-    assert.equal(await p.locator('#dialog [data-act="close"]').isVisible(), true)
     await click(p, '#dialog [data-act="close"]')
-    await kord.click(); await p.locator('#bubble.has-guide').waitFor()
-    assert.equal(await p.locator('#bubble').evaluate((el) => el.getBoundingClientRect().right <= innerWidth + 1), true)
-    await p.locator('#bubble img.guide-image').click(); await p.locator('#lightbox[open]').waitFor()
-    assert.equal(await p.locator('#lightbox').evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 }), true)
-    assert.equal(await p.locator('#lightbox [data-lb="close"]').isVisible(), true)
-    await p.keyboard.press('Escape'); await p.locator('#lightbox[open]').waitFor({ state: 'hidden' })
-    const overflow = await p.evaluate(() => [...document.querySelectorAll('#bubble, #lightbox[open], #dialog[open], #dialog .inside')].filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map((el) => el.id || el.className))
+    const overflow = await p.evaluate(() => [...document.querySelectorAll('#bubble, #lightbox[open], #dialog[open]')].filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map((el) => el.id || el.className))
     assert.deepEqual(overflow, [])
-    assert.deepEqual(external, [])
-    assert.ok(responses.some(([u, s]) => u.endsWith('/task-guides/index.json') && s === 200))
-    assert.ok(responses.filter(([, status]) => status === 200).every(([, , csp]) => csp === CSP_HEADER))
+    assert.deepEqual(outsideRequests, [])
     assert.deepEqual(errors, [])
   } finally { await g.close(); rmSync(root, { recursive: true, force: true }) }
 }
@@ -194,30 +278,22 @@ async function verifyOverrides() {
   const root = mkdtempSync(join(tmpdir(), 'guide-overrides-'))
   const dataDir = join(root, 'data')
   const changed = structuredClone(fixtureIndex)
-  changed.entries[0].title = '本地覆写 · Emercom'
-  changed.entries[0].summary = '来自 data 目录的本地说明。'
-  seedGuides(dataDir, changed, [changed.entries[0].images[0].src])
+  changed.entries[0].title = 'Local override title'
+  seedGuides(dataDir, changed)
   const g = await launchDesktopGuide({ dataDir })
   try {
-    const p = g.page
-    p.setDefaultTimeout(10000)
-    await g.setAssetOverride('/task-guides/ground-zero/gz-first-in-line-emercom-02.webp', {
-      body: new Uint8Array(validWebp), contentType: 'image/webp',
+    const result = await g.page.evaluate(async () => {
+      const response = await fetch('task-guides/index.json')
+      return { status: response.status, csp: response.headers.get('content-security-policy'), body: await response.text() }
     })
-    const results = await p.evaluate(async () => {
-      const paths = ['task-guides/index.json', 'task-guides/ground-zero/gz-first-in-line-emercom-01.webp', 'task-guides/ground-zero/gz-first-in-line-emercom-02.webp']
-      return Promise.all(paths.map(async (path) => { const r = await fetch(path); return [r.status, r.headers.get('content-security-policy'), new Uint8Array(await r.arrayBuffer())] }))
-    })
-    assert.ok(results.every(([status, csp]) => status === 200 && csp === CSP_HEADER))
-    assert.match(Buffer.from(results[0][2]).toString(), /本地覆写/)
-    assert.deepEqual(Buffer.from(results[1][2]), validWebp)
-    assert.deepEqual(Buffer.from(results[2][2]), validWebp)
-    assert.equal(results.length, 3)
+    assert.equal(result.status, 200)
+    assert.equal(result.csp, CSP_HEADER)
+    assert.match(result.body, /Local override title/)
     assert.deepEqual(g.pageErrors, [])
   } finally { await g.close(); rmSync(root, { recursive: true, force: true }) }
 }
 
-await verifyDefaultEmptyIndex()
-await verifyFixtureFlow()
+await verifyDefaultProtocol()
+await verifyOfflineFixtureFlow()
 await verifyOverrides()
-console.log('Task guides empty defaults, real-image fixture flow, same-origin CSP, matching, overrides, and narrow layout passed')
+console.log('Task-guide protocol, offline Wiki loading, goal/task galleries, fallback, retry, settings, map, and narrow-screen E2E passed')

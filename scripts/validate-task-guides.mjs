@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { resolveTaskGuideRequest } from '../src/protocol-assets.mjs'
+import { isAllowedRemoteGuideUrl, resolveTaskGuideRequest } from '../src/protocol-assets.mjs'
 import { taskGuideFieldErrors } from '../src/task-feed.mjs'
 import { DEFAULT_ANCHOR_RADIUS, DEFAULT_HEIGHT_TOLERANCE } from '../web/task-guides.js'
 
@@ -79,6 +79,7 @@ export function validateTaskGuides({
 } = {}) {
   const errors = []
   const referenced = new Set()
+  let remoteImages = 0
   const ids = new Set()
   let totalBytes = 0
   function load(path, valid, expectation, fallback) {
@@ -113,9 +114,17 @@ export function validateTaskGuides({
         report(key + ' 必须为正整数')
       }
     }
-    const src = image?.src
-    if (!imagePath(src)) return report('src 不符合 WebP 路径白名单 ' + JSON.stringify(src))
-    if (referenced.has(src)) return
+    if (!record(image)) return report('image must be an object')
+    const hasSrc = Object.hasOwn(image, 'src')
+    const hasUrl = Object.hasOwn(image, 'url')
+    if (!hasSrc && !hasUrl) return report('image requires src or url')
+    if (hasSrc && (typeof image.src !== 'string' || !imagePath(image.src))) report('src is not allowlisted ' + JSON.stringify(image.src))
+    if (hasUrl) {
+      if (typeof image.url !== 'string' || !isAllowedRemoteGuideUrl(image.url)) report('url is not an allowed guide image URL')
+      else remoteImages++
+    }
+    if (!hasSrc || typeof image.src !== 'string' || !imagePath(image.src) || referenced.has(image.src)) return
+    const src = image.src
     referenced.add(src)
     const path = join(dir, src)
     try {
@@ -162,7 +171,7 @@ export function validateTaskGuides({
     }
   }
   if (!allowOrphans && index) scan(dir)
-  return { ok: !errors.length, errors, entries: entries.length, images: referenced.size, totalBytes }
+  return { ok: !errors.length, errors, entries: entries.length, images: referenced.size + remoteImages, totalBytes }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
