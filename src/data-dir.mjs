@@ -88,6 +88,7 @@ export function dataPaths(dir) {
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),
     icons: join(dir, 'icons'),
+    taskGuides: join(dir, 'task-guides'),
   }
 }
 

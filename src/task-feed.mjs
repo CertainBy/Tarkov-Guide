@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { writeAtomicSync } from './data-dir.mjs'
+import { isAllowedExternalUrl } from './protocol-assets.mjs'
 
 const endpoints = ['tasks', 'tasks_zh', 'tasks_en', 'traders', 'traders_en', 'items_zh', 'items_en', 'maps']
 const aliases = new Map([
@@ -66,6 +67,7 @@ export function buildTaskCatalog(rawSources, { mapKeys }) {
   }
 
   const itemIds = new Set()
+  const keyIds = new Set()
   const tasks = Object.entries(tables.tasks).map(([id, t]) => {
     const areas = new Set()
     if (maps.has(t.map)) areas.add(maps.get(t.map))
@@ -99,6 +101,17 @@ export function buildTaskCatalog(rawSources, { mapKeys }) {
       }
       return goal
     })
+    const neededKeys = []
+    for (const group of Array.isArray(t.neededKeys) ? t.neededKeys : []) {
+      if (!Array.isArray(group?.keys)) continue
+      const keys = [...new Set(group.keys.filter(isItemId))]
+      if (!keys.length) continue
+      neededKeys.push({ map: maps.get(group.map) ?? '', keys })
+      for (const key of keys) {
+        keyIds.add(key)
+        itemIds.add(key)
+      }
+    }
     return {
       id,
       name: quest(t.name),
@@ -110,12 +123,19 @@ export function buildTaskCatalog(rawSources, { mapKeys }) {
       needs: (t.taskRequirements ?? [])
         .filter((a) => Array.isArray(a.status) && a.status.length === 1 && a.status[0] === 'complete')
         .map((a) => a.task),
+      ...(isAllowedExternalUrl(t.wikiLink) && { wikiLink: t.wikiLink }),
+      ...(neededKeys.length && { neededKeys }),
     }
   })
   const items = Object.fromEntries([...itemIds].map((code) => {
     const name = code + ' Name'
     const short = code + ' ShortName'
     const en = itemEn[name] || tasksEn[name]
+    if (keyIds.has(code)) return [code, {
+      name: itemZh[name] || tasksZh[name] || en,
+      en,
+      short: itemZh[short] || tasksZh[short] || itemEn[short] || tasksEn[short] || '',
+    }]
     return [code, {
       name: itemZh[name] || (name in tasksEn ? tasksZh[name] || tasksEn[name] : en),
       en,
@@ -140,6 +160,29 @@ function coverage(tasks, items) {
 }
 
 const hexId = /^[a-f0-9]{24}$/i
+const isItemId = (id) => typeof id === 'string' && hexId.test(id)
+
+export function taskGuideFieldErrors(task, items, mapKeys) {
+  const errors = []
+  if ('wikiLink' in task && !isAllowedExternalUrl(task.wikiLink)) {
+    errors.push('wikiLink 必须是无凭据的 HTTPS 地址')
+  }
+  if (!('neededKeys' in task)) return errors
+  if (!Array.isArray(task.neededKeys) || !task.neededKeys.length) {
+    return [...errors, 'neededKeys 必须是非空数组']
+  }
+  task.neededKeys.forEach((group, i) => {
+    if (group?.map !== '' && !mapKeys.has(group?.map)) errors.push(`neededKeys[${i}].map 地图无效`)
+    if (!Array.isArray(group?.keys) || !group.keys.length) {
+      errors.push(`neededKeys[${i}].keys 必须是非空数组`)
+      return
+    }
+    for (const id of group.keys) {
+      if (!isItemId(id) || !Object.hasOwn(items, id)) errors.push(`neededKeys[${i}] 钥匙编号无效或未收录：${JSON.stringify(id)}`)
+    }
+  })
+  return errors
+}
 
 function validateCatalog({ tasks, items }, bundled, mapKeys) {
   if (!Array.isArray(tasks) || !record(items)) throw Error('任务目录无效')
@@ -163,6 +206,8 @@ function validateCatalog({ tasks, items }, bundled, mapKeys) {
       !Array.isArray(task.needs) || !task.needs.every((id) => typeof id === 'string' && hexId.test(id)) ||
       !Array.isArray(task.goals)
     ) throw Error('任务信息无效')
+    const errors = taskGuideFieldErrors(task, items, mapKeys)
+    if (errors.length) throw Error(errors.join('，'))
     for (const goal of task.goals) {
       checkId(goal?.id, goalIds)
       if (

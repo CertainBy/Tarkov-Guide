@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 export const CSP_HEADER =
@@ -23,14 +24,19 @@ function guideUrl(value) {
   return url
 }
 
+function childPath(root, path) {
+  const filePath = resolve(root, path)
+  const rel = relative(root, filePath)
+  return !rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep) ? null : filePath
+}
+
 export function resolveAssetPath(urlString, webRoot) {
   const url = guideUrl(urlString)
   if (!url) return null
   const path = url.pathname === '/' ? '/index.html' : url.pathname
   if (!/^\/(?:maps\/)?[\w-]+\.(?:js|html|json|css|svg|webp|txt)$/.test(path)) return null
-  const filePath = resolve(webRoot, path.slice(1))
-  const rel = relative(webRoot, filePath)
-  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) return null
+  const filePath = childPath(webRoot, path.slice(1))
+  if (!filePath) return null
   return { filePath, mimeType: MIME_TYPES[extname(filePath)] }
 }
 
@@ -44,9 +50,48 @@ export function resolveIconRequest(urlString) {
   return { id: match[1], mimeType: MIME_TYPES['.webp'] }
 }
 
+export function resolveTaskGuideRequest(urlString) {
+  if (typeof urlString !== 'string' || /[%\\]/.test(urlString)) return null
+  const url = guideUrl(urlString)
+  if (!url) return null
+  if (url.pathname === '/task-guides/index.json') {
+    return { relativePath: 'index.json', kind: 'index', mimeType: MIME_TYPES['.json'] }
+  }
+  const match = /^\/task-guides\/((?:[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9_-]*\.webp)$/.exec(url.pathname)
+  return match ? { relativePath: match[1], kind: 'image', mimeType: MIME_TYPES['.webp'] } : null
+}
+
+export function resolveTaskGuidePaths(urlString, { dataTaskGuidesDir, webTaskGuidesDir }) {
+  const request = resolveTaskGuideRequest(urlString)
+  if (!request) return null
+  const overridePath = dataTaskGuidesDir ? childPath(dataTaskGuidesDir, request.relativePath) : null
+  const bundlePath = webTaskGuidesDir ? childPath(webTaskGuidesDir, request.relativePath) : null
+  if ((dataTaskGuidesDir && !overridePath) || (webTaskGuidesDir && !bundlePath)) return null
+  return { ...request, overridePath, bundlePath }
+}
+
+export async function taskGuideResponse({ overridePath, bundlePath, mimeType }) {
+  const headers = {
+    'Content-Type': mimeType,
+    'Content-Security-Policy': CSP_HEADER,
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-cache',
+  }
+  for (const path of [overridePath, bundlePath]) {
+    if (!path) continue
+    try {
+      return new Response(await readFile(path), { headers })
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') break
+    }
+  }
+  return new Response(null, { status: 404, headers })
+}
+
 export function isAllowedExternalUrl(urlString) {
   if (typeof urlString !== 'string' || !/^https:\/\/[^/?#\\\s]+/i.test(urlString)) return false
-  if (/[\0-\x1f\\]/.test(urlString) || !URL.canParse(urlString)) return false
+  if (/[\0-\x1f\x7f-\x9f\\]/.test(urlString) || !URL.canParse(urlString)) return false
   const url = new URL(urlString)
   return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password
 }

@@ -1,4 +1,5 @@
 import { locations } from './landmarks.js'
+import { guideImageUrl, matchGoalGuides, matchTaskGuide, normalizeTaskGuidesIndex } from './task-guides.js'
 import { referenceView } from './reference-view.js'
 import { folderControls } from './folder-controls.js'
 import {
@@ -23,6 +24,24 @@ const json = async (p) => {
 }
 const bridge = window.tarkovGuide
 let initialized = false
+let taskGuides = normalizeTaskGuidesIndex()
+async function loadTaskGuides() {
+  try {
+    const r = await fetch('task-guides/index.json')
+    if (!r.ok) return
+    taskGuides = normalizeTaskGuidesIndex(await r.json())
+  } catch {
+    return
+  }
+  if (!initialized || !taskGuides.entries.length) return
+  paint()
+  if (bubbleQuest) showBubble(bubbleQuest)
+  if (dlg.open && $('taskstate')) {
+    if (document.activeElement === $('note')) detailNeedsRefresh = true
+    else detail(expanded, true)
+  }
+}
+void loadTaskGuides()
 let queuedCatalog = null
 let queuedStatus = null
 let queuedPriceUpdate = null
@@ -214,7 +233,8 @@ const checked = (t, g) => {
 const count = (t) => t.goals.filter((g) => checked(t, g) >= g.n).length
 const grid = $('map'),
   dlg = $('dialog'),
-  promptDlg = $('promptDialog')
+  promptDlg = $('promptDialog'),
+  lightbox = $('lightbox')
 let key = Object.hasOwn(locations, state.map) ? state.map : 'ground-zero',
   tab = 'exits',
   side = 'pmc',
@@ -920,11 +940,16 @@ function paint() {
   const occupied = []
   const collides = (cx, cy, hw, hh) =>
     occupied.some(([u, v, ow, oh]) => Math.abs(u - cx) < ow + hw && Math.abs(v - cy) < oh + hh)
-  function pushMark({ at, a, b, body, action, cls, title, sub = '', info = '', attrs = '' }) {
+  function pushMark({ at, a, b, body, action, cls, title, sub = '', info = '', attrs = '', quest }) {
     const style = 'left:' + a + 'px;top:' + b + 'px'
     const id = marks.length
+    if (quest && matchTaskGuide(taskGuides, quest)) {
+      cls += ' has-guide'
+      attrs += ' data-has-guide="1"'
+    }
     marks.push({
       at,
+      quest,
       action,
       title,
       sub,
@@ -953,7 +978,7 @@ function paint() {
     const [a, b] = screen(at)
     if (a < -60 || a > grid.clientWidth + 60 || b < -50 || b > grid.clientHeight + 50) return
     occupied.push([a, b, extra.hw || 15, extra.hh || 15])
-    pushMark({ at, a, b, body, action, cls, title, sub: extra.sub || '', info, attrs: extra.attrs || '' })
+    pushMark({ at, a, b, body, action, cls, title, info, sub: extra.sub, attrs: extra.attrs, quest: extra.quest })
   }
   if (position) {
     const bearing = activeBearing()
@@ -1036,8 +1061,8 @@ function paint() {
               'detail:' + t.id,
               'quest',
               t.name,
-              g.name + ' · 高度 ' + alt + ' m',
-              { hw: 14, hh: 14 },
+              goalInfo(g, alt),
+              { hw: 14, hh: 14, quest: { taskId: t.id, goalId: g.id, map: key, point: [a, b, alt] } },
             )
         })
       }
@@ -1132,36 +1157,166 @@ function paint() {
   const scale = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].filter((n) => s * n < 100).at(-1) || 1
   $('scale').innerHTML = '<i style="width:' + s * scale + 'px"></i>' + scale + ' m'
 }
+const goalInfo = (goal, alt) => goal.name + (Number.isFinite(alt) ? ' · 高度 ' + alt + ' m' : '')
+let bubbleQuest = null
 function hideBubble() {
+  bubbleQuest = null
   $('bubble').hidden = true
 }
 function showBubble(o) {
   const box = $('bubble')
+  bubbleQuest = o.quest ? o : null
+  const entry = o.quest && matchTaskGuide(taskGuides, o.quest)?.entry
+  const subtitle = (entry && [entry.title, entry.floorHint].filter(Boolean).join(' · ')) || o.sub
+  box.classList.toggle('has-guide', Boolean(entry))
   box.hidden = false
-  const [x, y] = screen(o.at)
+  box.scrollTop = 0
   const act = o.action.split(':')[0]
   const call = { detail: '查看任务', exit: '查看撤离点', land: '标记我在这里', position: '重新定位' }[act]
   box.innerHTML =
     '<strong>' +
     esc(o.title) +
     '</strong>' +
-    (o.sub ? '<small class="bubble-sub">' + esc(o.sub) + '</small>' : '') +
+    (subtitle ? '<small class="bubble-sub">' + esc(subtitle) + '</small>' : '') +
     tool('hide', 'x', '关闭') +
     '<p>' +
     esc(o.info) +
     '</p>' +
-    (call ? btn(o.action, call + ' ' + icon('arrow-right', 14), 'textlink') : '')
-  box.style.left =
-    Math.max(8, Math.min(grid.clientWidth - box.offsetWidth - 8, x - box.offsetWidth / 2)) + 'px'
-  box.style.top =
-    Math.max(
-      8,
-      Math.min(
-        grid.clientHeight - box.offsetHeight - 10,
-        y > box.offsetHeight + 42 ? y - box.offsetHeight - 26 : y + 28,
-      ),
-    ) + 'px'
+    (entry ? bubblePreview(entry) + '<div class="bubble-actions">' : '') +
+    (call ? btn(o.action, call + ' ' + icon('arrow-right', 14), 'textlink') : '') +
+    (entry ? btn('open-guide', icon('expand', 14) + '全屏实景图', 'textlink') + '</div>' : '')
+  positionBubble(o.at)
 }
+function positionBubble(at) {
+  const box = $('bubble')
+  const [x, y] = screen(at)
+  const { width, height } = box.getBoundingClientRect()
+  const maxLeft = grid.clientWidth - width - 8
+  const maxTop = grid.clientHeight - height - 8
+  let left = x - width / 2
+  let top = y - height - 26
+  if (top < 8) {
+    top = y + 28
+    // Keep the flag visible beside tall previews when neither vertical direction fits.
+    if (top > maxTop && (x + 26 <= maxLeft || x - 26 - width >= 8)) {
+      left = x + 26 <= maxLeft ? x + 26 : x - 26 - width
+      top = y - height / 2
+    }
+  }
+  box.style.left = Math.max(8, Math.min(maxLeft, left)) + 'px'
+  box.style.top = Math.max(8, Math.min(maxTop, top)) + 'px'
+}
+function wikiButton(t, label) {
+  const url = t?.wikiLink
+  if (typeof url !== 'string' || !/^https:\/\/[^/?#\\\s]+/i.test(url) || /[\\\s]/.test(url) || !URL.canParse(url)) return ''
+  const parsed = new URL(url)
+  if (parsed.username || parsed.password) return ''
+  return btn('ext', icon('external-link', 14) + label, 'textlink', '', ' data-url="' + esc(url) + '"')
+}
+function guideImage(image, alt) {
+  return `<img class="guide-image" src="${guideImageUrl(image.src)}" alt="${esc(image.caption || alt)}">
+    <span class="guide-unavailable" hidden>实景图暂不可用</span>`
+}
+// Image errors do not bubble. Capture them here to work under the strict CSP.
+document.addEventListener('error', (e) => {
+  if (!e.target.matches?.('img.guide-image')) return
+  e.target.hidden = true
+  e.target.nextElementSibling.hidden = false
+}, true)
+
+function bubblePreview(entry) {
+  const count = entry.images.length
+  return `<button class="bubble-guide-thumb" data-act="open-guide" aria-label="放大查看实景图">
+      ${guideImage(entry.images[0], entry.title || '点位实景图')}
+      <span class="guide-badge">${count > 1 ? '1 / ' + count : '实景图'} ${icon('expand', 14)}</span>
+    </button>
+    ${entry.summary ? '<p>' + esc(entry.summary) + '</p>' : ''}
+    ${entry.tips ? '<p class="guide-tips">' + icon('lightbulb', 14) + ' ' + esc(entry.tips) + '</p>' : ''}`
+}
+
+function goalGuides(t, g) {
+  return matchGoalGuides(taskGuides, { taskId: t.id, goalId: g.id, points: g.points })
+}
+let slides = []
+let slideIndex = 0
+function openGuide(trigger) {
+  let t, entries
+  if (trigger.closest('#bubble')) {
+    const quest = bubbleQuest?.quest
+    const match = quest && matchTaskGuide(taskGuides, quest)
+    if (!match) return
+    t = task(quest.taskId)
+    entries = [match.entry]
+  } else {
+    t = task(expanded)
+    const goal = resolveGoal(t, +trigger.dataset.goalIndex, trigger.dataset.goalId)
+    if (!goal) return
+    entries = goalGuides(t, goal)
+  }
+  slides = entries.flatMap((entry) => entry.images.map((image) => ({ entry, image })))
+  if (!slides.length) return
+  const multiple = slides.length > 1
+  lightbox.innerHTML = `
+    <div class="lb-head">
+      <div class="lb-heading">
+        <small>${esc(t?.name || bubbleQuest?.title)}</small>
+        <strong id="lbTitle"></strong> <span id="lbFloor"></span>
+      </div>
+      <span id="lbPage" aria-live="polite"></span>
+      <button class="square" data-lb="close" aria-label="关闭实景图" autofocus>${icon('x', 22)}</button>
+    </div>
+    <div class="lb-stage">
+      <div id="lbImage"></div>
+      ${multiple ? `<button data-lb="prev" aria-label="上一张">${icon('chevron-left', 24)}</button>
+        <button data-lb="next" aria-label="下一张">${icon('chevron-right', 24)}</button>` : ''}
+    </div>
+    <div class="lb-info">
+      <div id="lbDetails" aria-live="polite"></div>
+      ${wikiButton(t, '查看 Wiki')}
+    </div>
+    ${multiple ? `<div class="lb-thumbs">${slides.map(({ image, entry }, i) =>
+      `<button data-lb-idx="${i}" aria-label="第 ${i + 1} 张 · ${esc(image.caption || entry.title)}">
+        ${guideImage(image, entry.title)}
+      </button>`).join('')}</div>` : ''}`
+  showSlide(0)
+  lightbox.showModal()
+}
+function showSlide(index) {
+  slideIndex = (index + slides.length) % slides.length
+  const { entry, image } = slides[slideIndex]
+  $('lbTitle').textContent = entry.title || '点位实景图'
+  $('lbFloor').textContent = entry.floorHint
+  $('lbPage').textContent = slideIndex + 1 + ' / ' + slides.length
+  $('lbImage').innerHTML = guideImage(image, entry.title || '点位实景图')
+  $('lbDetails').innerHTML =
+    (image.caption ? '<strong>' + esc(image.caption) + '</strong>' : '') +
+    (entry.summary ? '<p>' + esc(entry.summary) + '</p>' : '') +
+    (entry.tips ? '<p class="guide-tips">' + icon('lightbulb', 15) + ' ' + esc(entry.tips) + '</p>' : '')
+  $('lbDetails').parentElement.scrollTop = 0
+  lightbox.querySelector('[aria-current]')?.removeAttribute('aria-current')
+  const thumb = lightbox.querySelector('[data-lb-idx="' + slideIndex + '"]')
+  thumb?.setAttribute('aria-current', 'true')
+  thumb?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+lightbox.addEventListener('click', (e) => {
+  const button = e.target.closest('button')
+  if (e.target === lightbox) {
+    const r = lightbox.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) lightbox.close()
+  } else if (button?.dataset.lb === 'close') lightbox.close()
+  else if (button?.dataset.lb === 'prev') showSlide(slideIndex - 1)
+  else if (button?.dataset.lb === 'next') showSlide(slideIndex + 1)
+  else if (button?.dataset.lbIdx !== undefined) showSlide(+button.dataset.lbIdx)
+})
+lightbox.addEventListener('cancel', (e) => {
+  e.preventDefault()
+  lightbox.close()
+})
+lightbox.addEventListener('close', () => {
+  if (lightbox.open) return
+  slides = []
+  lightbox.replaceChildren()
+})
 function inMap(at) {
   const [a, b] = region.point(at)
   return a >= 0 && b >= 0 && a <= region.w && b <= region.h
@@ -1731,6 +1886,17 @@ function renderRows() {
       btn('filter:all', '查找全部任务', 'textlink') +
       '</div>'
 }
+function neededKeys(t) {
+  if (!Array.isArray(t.neededKeys)) return ''
+  const rows = t.neededKeys.map((group) => {
+    if (!Array.isArray(group?.keys) || !group.keys.length) return ''
+    const label = group.map ? '<small>' + esc(maps[group.map]?.name || group.map) + '</small>' : ''
+    const keys = group.keys.map((id) =>
+      '<span>' + icon('key-round', 15) + esc(items[id]?.name || id) + '</span>').join('')
+    return '<div class="needed-keys">' + label + keys + '</div>'
+  }).join('')
+  return rows ? '<h3>所需钥匙</h3>' + rows : ''
+}
 function detail(id, keep = false) {
   const t = task(id)
   if (!t) return
@@ -1753,7 +1919,9 @@ function detail(id, keep = false) {
       Object.entries(statusNames)
         .map(([v, n]) => '<option value="' + v + '" ' + (v === st ? 'selected' : '') + '>' + n + '</option>')
         .join('') +
-      '</select></div>' +
+      '</select>' +
+      wikiButton(t, 'Wiki 攻略') +
+      '</div>' +
       '<p class="muted">' +
       (state.manual[id]?.status
         ? '手动标记'
@@ -1761,6 +1929,7 @@ function detail(id, keep = false) {
           ? '来自 PvE 日志 · ' + esc(stamp.slice(0, 16))
           : '未找到接取记录') +
       '。小目标手动记录，交付后再标为完成。</p>' +
+      neededKeys(t) +
       '<h3>任务目标　' +
       count(t) +
       ' / ' +
@@ -1772,6 +1941,7 @@ function detail(id, keep = false) {
             full = val >= g.n
           const dots = [...new Set(g.points.map((a) => a[0]))]
           const goalAttr = ' data-goal-id="' + esc(g.id) + '"'
+          const imageCount = goalGuides(t, g).reduce((sum, entry) => sum + entry.images.length, 0)
           return (
             '<div class="goal"><div>' +
             btn(
@@ -1812,6 +1982,10 @@ function detail(id, keep = false) {
                 ),
               )
               .join('') +
+            (imageCount
+              ? btn('open-guide', icon('image', 14) + '实景图 (' + imageCount + ')', 'textlink', '',
+                  goalAttr + ' data-goal-index="' + i + '"')
+              : '') +
             '</div>'
           )
         })
@@ -2240,7 +2414,8 @@ function credits() {
 
 function dispatch(a, triggerEl = null) {
   const [cmd, id, arg] = a.split(':')
-  hideBubble()
+  if (cmd === 'open-guide') return openGuide(triggerEl)
+  if (!lightbox.open) hideBubble()
   if (cmd === 'folder') return folders.action(id)
   if (cmd === 'ref') return reference.action(...a.split(':').slice(1))
   switch (cmd) {
@@ -2522,7 +2697,8 @@ function dispatch(a, triggerEl = null) {
       showBubble({
         at: p,
         title: t.name,
-        info: g.name + ' · 高度 ' + points[0][3] + ' m',
+        info: goalInfo(g, points[0][3]),
+        quest: { taskId: t.id, goalId: g.id, map: arg, point: points[0].slice(1, 4) },
         action: 'detail:' + t.id,
       })
       break
@@ -2823,6 +2999,16 @@ document.addEventListener('click', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
+  if (lightbox.open) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      lightbox.close()
+    } else if (slides.length > 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      showSlide(slideIndex + (e.key === 'ArrowLeft' ? -1 : 1))
+    }
+    return
+  }
   if (dlg.open) return
   if (e.key === 'Escape') hideBubble()
 })
@@ -2892,7 +3078,7 @@ function applyStatus(envelope, { forceTasks = false, feedbackSource = '' } = {})
   if (seq > lastStatusSeq) lastStatusSeq = seq
 
   const newFolder = result && data.shotConfig?.custom !== result.shotConfig?.custom
-  if (newFolder || (lastRaid && !data.raid)) {
+  if (!lightbox.open && (newFolder || (lastRaid && !data.raid))) {
     lastShot = 0
     trailCutoff = 0
     if (!data.raid) lastRaid = ''
@@ -2912,7 +3098,8 @@ function applyStatus(envelope, { forceTasks = false, feedbackSource = '' } = {})
       paint()
     }
   }
-  result = data
+  // Keep the last map snapshot for the next poll while still syncing task progress.
+  if (!lightbox.open) result = data
 
   const autoEnabled = desktopPrefs.taskLogAutoRefresh !== false
   const isStartupFirstSync = !initialTaskLogSynced
@@ -2924,6 +3111,7 @@ function applyStatus(envelope, { forceTasks = false, feedbackSource = '' } = {})
     if (prevPending !== pendingTaskLogCount && tab === 'goals') left()
   }
 
+  if (lightbox.open) return
   const raid = data.raid,
     k = mapKey(raid?.key),
     isFresh = recentRaid(raid)
@@ -3095,6 +3283,10 @@ if (queuedPriceUpdate) {
 }
 new ResizeObserver(() => {
   contours()
+  if (lightbox.open) {
+    if (bubbleQuest) positionBubble(bubbleQuest.at)
+    return
+  }
   fit()
   hideBubble()
 }).observe(grid)

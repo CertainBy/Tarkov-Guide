@@ -14,6 +14,7 @@ import {
 import { checkForUpdate, compareSemver, parseSemver } from '../src/updater.mjs'
 import {
   CSP_HEADER, isAllowedExternalUrl, isTrustedRendererUrl, MIME_TYPES, resolveAssetPath, resolveIconRequest,
+  resolveTaskGuidePaths, resolveTaskGuideRequest, taskGuideResponse,
 } from '../src/protocol-assets.mjs'
 import maps from '../web/maps.json' with { type: 'json' }
 
@@ -38,6 +39,7 @@ test('指定的数据目录优先并自动创建，五种存档各自独立', (t
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),
     icons: join(dir, 'icons'),
+    taskGuides: join(dir, 'task-guides'),
   })
 })
 
@@ -672,6 +674,69 @@ test('物品图标仅接受同源、单层、精确 ID 的 WEBP 路径，CSP 不
   }
   assert.equal(CSP_HEADER,
     "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+})
+
+test('攻略协议只解析同源索引和零到一层子目录中的小写 WebP 路径', () => {
+  const base = 'app://guide/task-guides/'
+  const dataTaskGuidesDir = resolve('data/task-guides')
+  const webTaskGuidesDir = resolve('web/task-guides')
+  const roots = { dataTaskGuidesDir, webTaskGuidesDir }
+  assert.deepEqual(resolveTaskGuideRequest(base + 'index.json'), {
+    kind: 'index', relativePath: 'index.json', mimeType: 'application/json; charset=utf-8',
+  })
+  for (const relativePath of ['0.webp', 'ground-zero/door_1-02.webp']) {
+    const url = base + relativePath
+    const req = { kind: 'image', relativePath, mimeType: 'image/webp' }
+    assert.deepEqual(resolveTaskGuideRequest(url), req)
+    assert.deepEqual(resolveTaskGuidePaths(url, roots), {
+      ...req, overridePath: join(dataTaskGuidesDir, relativePath), bundlePath: join(webTaskGuidesDir, relativePath),
+    })
+    assert.equal(resolveTaskGuidePaths(url, { webTaskGuidesDir }).overridePath, null)
+    assert.equal(resolveTaskGuidePaths(url, { dataTaskGuidesDir }).bundlePath, null)
+    assert.equal(resolveAssetPath(url, resolve('web')), null)
+  }
+  for (const url of [
+    null, 'app://guide/a.webp', 'app://guide/../task-guides/index.json',
+    ...['https://guide', 'app://other', 'app://u@guide', 'app://guide:90', 'app://guide@other',
+      'file://guide'].map((origin) => origin + '/task-guides/a.webp'),
+    ...['', 'other.json', 'dir/index.json', '/a.webp', 'a/b/c.webp', '.webp', 'A.webp', 'a.WEBP',
+      'a.png', '_dir/a.webp', 'x/-a.webp', './a.webp', 'x/../a.webp', '../index.json', 'a\\b.webp',
+      '%2E./a.webp', 'x%2fa.webp', 'x%5ca.webp', 'a.webp%00', '%61.webp', 'c:/a.webp',
+      'x//a.webp', 'x%252fa.webp', 'a.webp/extra'].map((path) => base + path),
+  ]) {
+    assert.equal(resolveTaskGuideRequest(url), null, String(url))
+    assert.equal(resolveTaskGuidePaths(url, roots), null, String(url))
+  }
+})
+
+test('攻略按文件优先读取本地覆写，仅在路径不存在时回退内置，404 仍保留安全响应头', async (t) => {
+  const root = tempDir(t)
+  const dataTaskGuidesDir = join(root, 'data')
+  const webTaskGuidesDir = join(root, 'web')
+  const paths = resolveTaskGuidePaths('app://guide/task-guides/index.json', { dataTaskGuidesDir, webTaskGuidesDir })
+  async function check(status, body) {
+    const res = await taskGuideResponse(paths)
+    assert.equal(res.status, status)
+    assert.equal(await res.text(), body)
+    assert.equal(res.headers.get('Content-Type'), 'application/json; charset=utf-8')
+    assert.equal(res.headers.get('Content-Security-Policy'), CSP_HEADER)
+    assert.equal(res.headers.get('Cross-Origin-Resource-Policy'), 'same-origin')
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff')
+    assert.equal(res.headers.get('Cache-Control'), 'no-cache')
+  }
+  await check(404, '')
+  mkdirSync(webTaskGuidesDir)
+  writeFileSync(paths.bundlePath, '内置')
+  await check(200, '内置')
+  writeFileSync(dataTaskGuidesDir, '非目录')
+  await check(200, '内置')
+  rmSync(dataTaskGuidesDir)
+  mkdirSync(dataTaskGuidesDir)
+  writeFileSync(paths.overridePath, '本地')
+  await check(200, '本地')
+  rmSync(paths.overridePath)
+  mkdirSync(paths.overridePath)
+  await check(404, '')
 })
 
 test('拒绝伪造来源、路径穿越、编码分隔符以及非白名单静态资源', () => {

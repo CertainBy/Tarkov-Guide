@@ -75,6 +75,42 @@ test('转换 PvE 数据保留等级零、完成前置和已知地图，坐标按
   })
 })
 
+test('任务链接与钥匙按地图转换，稳定去重并收录仅由钥匙引用的物品，重启后可离线使用', async (t) => {
+  const { raw, options } = fixture(t)
+  const task = raw.tasks.data.tasks[taskId]
+  const key = '1'.repeat(24)
+  const other = '2'.repeat(24)
+  task.wikiLink = 'https://example.org/wiki/Key?lang=zh#room'
+  task.neededKeys = [
+    { map: 'night', keys: [other, 'invalid', key, null, other, [key]] },
+    { map: 'dark', keys: [key] }, { map: 'high', keys: [other] },
+    { map: 'tutorial', keys: [key] }, { map: 'extra', keys: [itemId] },
+    null, { keys: [] }, { keys: 'bad' }, { keys: ['z'.repeat(24)] },
+  ]
+  raw.items_zh.data[key + ' Name'] = '正门钥匙'
+  raw.tasks_zh.data[key + ' Name'] = '备用译名'
+  raw.items_en.data[key + ' Name'] = 'Front key'
+  raw.tasks_zh.data[other + ' Name'] = '后门钥匙'
+  raw.tasks_zh.data[other + ' ShortName'] = '后门'
+  raw.tasks_en.data[other + ' Name'] = 'Back key'
+  const { items, tasks: [result] } = await taskFeed(options).update()
+  assert.equal(result.wikiLink, task.wikiLink)
+  assert.deepEqual(result.neededKeys, [
+    { map: 'factory', keys: [other, key] }, { map: 'the-lab', keys: [key] },
+    { map: 'ground-zero', keys: [other] }, { map: 'ground-zero', keys: [key] }, { map: '', keys: [itemId] },
+  ])
+  assert.deepEqual(items[key], { name: '正门钥匙', en: 'Front key', short: '' })
+  assert.deepEqual(items[other], { name: '后门钥匙', en: 'Back key', short: '后门' })
+  assert.deepEqual(taskFeed(options).current().tasks[0], result)
+  task.neededKeys = [{ keys: ['bad'] }]
+  for (const link of ['http://example.org', 'https://user@host', 'https://', 'https://a\\b', 'https://a/\n', null]) {
+    task.wikiLink = link
+    const [clean] = buildTaskCatalog(raw, { mapKeys }).tasks
+    assert.equal('wikiLink' in clean, false)
+    assert.equal('neededKeys' in clean, false)
+  }
+})
+
 test('六种物资目标使用非空编号列表或对应的备用编号，保留标志顺序、译名回退和可选数量', () => {
   const raw = sources()
   const task = raw.tasks.data.tasks[taskId]
@@ -259,6 +295,13 @@ test('缓存逐项校验任务、跨任务目标编号、地图坐标和物品�
     (c) => { c.items[itemId].name = ' ' },
     (c) => { c.items[itemId].en = '' },
     (_, task) => { task.needs = ['not-hex'] },
+    (_, task) => { task.wikiLink = 'https://user:pw@host/' },
+    (_, task) => { task.wikiLink = null },
+    (_, task) => { task.neededKeys = [] },
+    (_, task) => { task.neededKeys = [{ map: 'unknown', keys: [itemId] }] },
+    (_, task) => { task.neededKeys = [{ map: '', keys: [] }] },
+    (_, task) => { task.neededKeys = [{ map: 'woods', keys: ['bad'] }] },
+    (_, task) => { task.neededKeys = [{ map: 'woods', keys: ['9'.repeat(24)] }] },
   ]) {
     const cached = structuredClone(valid)
     invalidate(cached, cached.tasks[0], cached.tasks[0].goals[0])

@@ -35,6 +35,8 @@ import {
   isTrustedRendererUrl,
   resolveAssetPath,
   resolveIconRequest,
+  resolveTaskGuidePaths,
+  taskGuideResponse,
 } from '../src/protocol-assets.mjs'
 import { localStamp } from '../web/core.js'
 
@@ -523,6 +525,11 @@ async function init() {
         },
       })
     }
+    const guide = resolveTaskGuidePaths(request.url, {
+      dataTaskGuidesDir: paths.taskGuides,
+      webTaskGuidesDir: join(webRoot, 'task-guides'),
+    })
+    if (guide) return taskGuideResponse(guide)
     const asset = resolveAssetPath(request.url, webRoot)
     if (!asset) {
       return new Response('Not Found', { status: 404 })
@@ -675,7 +682,7 @@ async function init() {
   })
 
   const internalDataDirNorm = resolve(resolvedData.dir).toLowerCase()
-  const iconsDirNorm = resolve(paths.icons).toLowerCase()
+  const internalDirs = [paths.icons, paths.taskGuides].map((path) => resolve(path).toLowerCase())
   const internalDataFiles = new Set(
     [paths.state, paths.window, paths.prices, paths.tasks, paths.screenshots].map((p) =>
       resolve(p).toLowerCase(),
@@ -684,7 +691,7 @@ async function init() {
   function isInternalDataFile(targetPath) {
     const norm = resolve(targetPath).toLowerCase()
     if (internalDataFiles.has(norm)) return true
-    if (norm === iconsDirNorm || norm.startsWith(iconsDirNorm + sep)) return true
+    if (internalDirs.some((dir) => norm === dir || norm.startsWith(dir + sep))) return true
     if (dirname(norm) === internalDataDirNorm) {
       const name = basename(norm)
       if (
