@@ -130,6 +130,7 @@ export function equipmentView(ui, options = {}) {
       <dl class="ref-stats ${comparing ? 'compare-stats' : ''}">${rows.join('')}</dl>
       ${isArmor ? protection(record) : '<p class="ref-note">多弹丸按单丸伤害 × 弹丸数显示。实际命中数量取决于散布和距离。</p>'}`
     panel.scrollTop = 0
+    ui.observeIcons(panel)
   }
 
   function line(key) {
@@ -159,6 +160,7 @@ export function equipmentView(ui, options = {}) {
       '<div class="empty">没有匹配结果<br>' + b('reset', '清空筛选', 'textlink') + '</div>'
     list.scrollTop = scroll
     details()
+    ui.observeIcons(list)
   }
 
   function render() {

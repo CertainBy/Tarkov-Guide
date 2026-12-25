@@ -34,6 +34,16 @@ export function resolveAssetPath(urlString, webRoot) {
   return { filePath, mimeType: MIME_TYPES[extname(filePath)] }
 }
 
+const ITEM_ICON_PATH = /^\/icons\/([a-z0-9]{24})\.webp$/
+
+export function resolveIconRequest(urlString) {
+  const url = guideUrl(urlString)
+  if (!url) return null
+  const match = ITEM_ICON_PATH.exec(url.pathname)
+  if (!match) return null
+  return { id: match[1], mimeType: MIME_TYPES['.webp'] }
+}
+
 export function isAllowedExternalUrl(urlString) {
   if (typeof urlString !== 'string' || !/^https:\/\/[^/?#\\\s]+/i.test(urlString)) return false
   if (/[\0-\x1f\\]/.test(urlString) || !URL.canParse(urlString)) return false

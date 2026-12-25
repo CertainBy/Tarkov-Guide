@@ -10,6 +10,7 @@ export const DEFAULT_WINDOW_PREFS = Object.freeze({
   hotkey: 'Alt+M',
   taskLogAutoRefresh: true,
   taskCatalogAutoUpdate: false,
+  priceAutoRefresh: true,
 })
 
 const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super']
@@ -90,7 +91,8 @@ export function clampWindowBounds(saved, displays = [], primaryDisplay = null, d
 function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
   const prefs = structuredClone(previous)
   for (const key of [
-    'maximized', 'alwaysOnTop', 'closeToTray', 'hotkeyEnabled', 'taskLogAutoRefresh', 'taskCatalogAutoUpdate',
+    'maximized', 'alwaysOnTop', 'closeToTray', 'hotkeyEnabled',
+    'taskLogAutoRefresh', 'taskCatalogAutoUpdate', 'priceAutoRefresh',
   ]) {
     if (typeof input?.[key] === 'boolean') prefs[key] = input[key]
   }

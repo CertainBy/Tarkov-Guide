@@ -73,7 +73,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('只在手动更新时访问固定的 PvE 地址，断网或重启后仍有上次的有效价格', async (t) => {
+test('仅更新时访问固定的 PvE 地址，断网或重启后仍有上次的有效价格', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'tarkov-prices-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bundle = join(dir, 'prices.json')
@@ -100,6 +100,39 @@ test('只在手动更新时访问固定的 PvE 地址，断网或重启后仍有
   await assert.rejects(offline.update())
   assert.deepEqual(offline.current(), snapshot(latest))
   assert.deepEqual(priceFeed({ bundle, cache: join(dir, 'bad.json') }).current(), snapshot(gpu))
+})
+
+test('按注入时钟从成功时刻冷却 60 秒，强制更新跳过冷却，失败后可立即重试', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tarkov-cooldown-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bundle = join(dir, 'bundle.json')
+  const data = { items: { [gpu.id]: gpu } }
+  writeFileSync(bundle, JSON.stringify(priceSnapshot(data)))
+  let time = 0
+  let calls = 0
+  const feed = priceFeed({
+    bundle, cache: join(dir, 'cache.json'), now: () => time,
+    request: async () => {
+      if ([3, 5].includes(++calls)) throw Error('offline')
+      return Response.json({ data })
+    },
+  })
+  await feed.update()
+  time = 59999
+  await feed.update()
+  assert.equal(calls, 1)
+  const forced = feed.update({ force: true })
+  assert.equal(feed.update(), forced)
+  await forced
+  assert.equal(calls, 2)
+  time += 60000
+  await assert.rejects(feed.update(), /offline/)
+  assert.equal(calls, 3)
+  await feed.update()
+  assert.equal(calls, 4)
+  await assert.rejects(feed.update({ force: true }), /offline/)
+  await feed.update()
+  assert.equal(calls, 6)
 })
 
 test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地值', async (t) => {

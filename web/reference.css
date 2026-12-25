@@ -28,11 +28,18 @@ dialog.reference {
   overflow: hidden;
 }
 .ref-heading-meta {
+  overflow-wrap: anywhere;
   color: var(--muted);
   margin-left: auto;
   white-space: normal;
   font-size: 13px;
   font-weight: 400;
+}
+.ref-heading-meta.red {
+  color: #f08370;
+}
+.item-image.is-placeholder svg {
+  opacity: 0.78;
 }
 .ref-small,
 .ref-tabs button {

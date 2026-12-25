@@ -8,6 +8,7 @@ const api = Object.freeze({
   markInitialTaskSync: () => ipcRenderer.invoke('guide:mark-initial-task-sync'),
   changeScreenshotFolder: (payload) => ipcRenderer.invoke('guide:screenshot-folder', payload),
   getPrices: () => ipcRenderer.invoke('guide:prices-get'),
+  getPriceStatus: () => ipcRenderer.invoke('guide:prices-status'),
   updatePrices: () => ipcRenderer.invoke('guide:prices-update'),
   getTaskCatalog: () => ipcRenderer.invoke('guide:tasks-catalog-get'),
   updateTaskCatalog: (options) => ipcRenderer.invoke('guide:tasks-catalog-update', options),
@@ -40,6 +41,12 @@ const api = Object.freeze({
     const handler = (_event, payload) => listener(payload)
     ipcRenderer.on('guide:tasks-catalog-changed', handler)
     return () => ipcRenderer.removeListener('guide:tasks-catalog-changed', handler)
+  },
+  onPricesUpdated: (listener) => {
+    if (typeof listener !== 'function') return () => {}
+    const handler = (_event, payload) => listener(payload)
+    ipcRenderer.on('guide:prices-updated', handler)
+    return () => ipcRenderer.removeListener('guide:prices-updated', handler)
   },
 })
 

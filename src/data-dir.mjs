@@ -87,6 +87,7 @@ export function dataPaths(dir) {
     prices: join(dir, 'prices.json'),
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),
+    icons: join(dir, 'icons'),
   }
 }
 

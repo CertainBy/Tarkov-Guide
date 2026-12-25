@@ -16,11 +16,13 @@ import {
 } from 'electron'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { detectGameFoldersAsync, monitor } from '../src/guide-monitor.mjs'
 import { FolderError, screenshotFolders } from '../src/screenshot-folders.mjs'
 import { priceFeed } from '../src/price-feed.mjs'
+import { createPriceScheduler } from '../src/price-scheduler.mjs'
+import { createItemIconCache } from '../src/item-icon-cache.mjs'
 import { taskFeed } from '../src/task-feed.mjs'
 import { watchHub } from '../src/watch-hub.mjs'
 import { dataPaths, migrateLegacyDataDir, resolveDataDir } from '../src/data-dir.mjs'
@@ -32,6 +34,7 @@ import {
   isAllowedExternalUrl,
   isTrustedRendererUrl,
   resolveAssetPath,
+  resolveIconRequest,
 } from '../src/protocol-assets.mjs'
 import { localStamp } from '../web/core.js'
 
@@ -72,6 +75,8 @@ const testHooks = TEST_MODE ? (globalThis.__tarkovTestHooks ??= {}) : null
 let win = null
 let tray = null
 let watcher = null
+let priceScheduler = null
+let itemIconCache = null
 let statusSeq = 0
 let initialTaskLogSynced = false
 let startupCatalogChecked = false
@@ -93,6 +98,11 @@ function resourceFile(relativePath) {
 function loadMapsKeys() {
   const maps = JSON.parse(readFileSync(join(webRoot, 'maps.json'), 'utf8'))
   return Object.keys(maps)
+}
+
+function loadReferenceItemIds() {
+  const ref = JSON.parse(readFileSync(join(webRoot, 'reference.json'), 'utf8'))
+  return new Set(Object.keys(ref.items || {}))
 }
 
 function atomicWriteText(filePath, content) {
@@ -191,6 +201,7 @@ function applyPrefsUpdate(partial) {
   if (typeof partial?.hotkeyEnabled === 'boolean') next.hotkeyEnabled = partial.hotkeyEnabled
   if (typeof partial?.taskLogAutoRefresh === 'boolean') next.taskLogAutoRefresh = partial.taskLogAutoRefresh
   if (typeof partial?.taskCatalogAutoUpdate === 'boolean') next.taskCatalogAutoUpdate = partial.taskCatalogAutoUpdate
+  if (typeof partial?.priceAutoRefresh === 'boolean') next.priceAutoRefresh = partial.priceAutoRefresh
   if (typeof partial?.hotkey === 'string') {
     const normalized = normalizeAccelerator(partial.hotkey)
     if (!normalized) {
@@ -213,6 +224,9 @@ function applyPrefsUpdate(partial) {
   }
   if (currentPrefs.hotkey !== prevHotkey || currentPrefs.hotkeyEnabled !== prevHotkeyEnabled) {
     applyHotkey()
+  }
+  if (typeof next.priceAutoRefresh === 'boolean') {
+    priceScheduler?.setEnabled(currentPrefs.priceAutoRefresh)
   }
   refreshTrayMenu()
   emitPrefsChanged()
@@ -371,10 +385,34 @@ async function init() {
   const prices = priceFeed({
     bundle: join(webRoot, 'prices.json'),
     cache: paths.prices,
-    request: (url, init) => net.fetch(url, init),
+    request: (url, init) => (testHooks?.fetchPrices ? testHooks.fetchPrices(url, init) : net.fetch(url, init)),
+  })
+  const currentPrices = () => testHooks?.getPrices ? testHooks.getPrices() : prices.current()
+
+  function emitPricesUpdated(payload) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('guide:prices-updated', payload)
+    }
+  }
+
+  const testIntervalMs =
+    TEST_MODE && Number(process.env.TARKOV_GUIDE_PRICE_INTERVAL_MS) > 0
+      ? Number(process.env.TARKOV_GUIDE_PRICE_INTERVAL_MS)
+      : undefined
+
+  priceScheduler = createPriceScheduler({
+    enabled: currentPrefs.priceAutoRefresh !== false,
+    ...(testIntervalMs ? { intervalMs: testIntervalMs } : {}),
+    now: TEST_MODE
+      ? () => (typeof testHooks?.priceNow === 'function' ? testHooks.priceNow() : Date.now())
+      : Date.now,
+    getAsOf: () => prices.current()?.asOf ?? null,
+    update: ({ force }) => (testHooks?.updatePrices ? testHooks.updatePrices({ force }) : prices.update({ force })),
+    onUpdate: (payload) => emitPricesUpdated(payload),
   })
 
   const mapKeys = loadMapsKeys()
+  const referenceItemIds = loadReferenceItemIds()
   const tasksCatalog = taskFeed({
     bundleTasks: join(webRoot, 'tasks.json'),
     bundleItems: join(webRoot, 'items.json'),
@@ -383,8 +421,24 @@ async function init() {
     mapKeys,
     request: (url, init) => net.fetch(url, init),
   })
+  let taskItemIds = new Set(Object.keys(tasksCatalog.current().items || {}))
+
+  itemIconCache = createItemIconCache({
+    iconsDir: paths.icons,
+    isAllowedId: (id) => referenceItemIds.has(id) || taskItemIds.has(id),
+    request: (url, init) => {
+      if (testHooks?.fetchIcon) return testHooks.fetchIcon(url, init)
+      if (process.env.TARKOV_GUIDE_DISABLE_ICON_CDN === '1') {
+        return Promise.reject(new Error('offline'))
+      }
+      return net.fetch(url, init)
+    },
+  })
 
   function emitTaskCatalogChanged(catalog) {
+    if (catalog?.items && typeof catalog.items === 'object') {
+      taskItemIds = new Set(Object.keys(catalog.items))
+    }
     if (win && !win.isDestroyed()) {
       win.webContents.send('guide:tasks-catalog-changed', catalog)
     }
@@ -444,6 +498,31 @@ async function init() {
         })
       }
     }
+    const iconReq = resolveIconRequest(request.url)
+    if (iconReq) {
+      const iconRes = await itemIconCache.resolve(iconReq.id)
+      if (iconRes.ok) {
+        return new Response(iconRes.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': iconReq.mimeType,
+            'Content-Security-Policy': CSP_HEADER,
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, max-age=86400',
+          },
+        })
+      }
+      return new Response('Not Found', {
+        status: 404,
+        headers: {
+          'Content-Security-Policy': CSP_HEADER,
+          'Cross-Origin-Resource-Policy': 'same-origin',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
+        },
+      })
+    }
     const asset = resolveAssetPath(request.url, webRoot)
     if (!asset) {
       return new Response('Not Found', { status: 404 })
@@ -483,6 +562,7 @@ async function init() {
       hotkeyStatus,
       initialTaskLogSynced,
       taskCatalog,
+      priceStatus: priceScheduler.getStatus(),
     }
   })
 
@@ -508,14 +588,14 @@ async function init() {
     }
   })
 
-  handleTrusted('guide:prices-get', async () => {
-    if (testHooks?.getPrices) return testHooks.getPrices()
-    return prices.current()
+  handleTrusted('guide:prices-get', currentPrices)
+
+  handleTrusted('guide:prices-status', () => {
+    return priceScheduler.getStatus()
   })
 
   handleTrusted('guide:prices-update', async () => {
-    if (testHooks?.updatePrices) return testHooks.updatePrices()
-    return prices.update()
+    return priceScheduler.refresh('manual')
   })
 
   handleTrusted('guide:tasks-catalog-get', async () => {
@@ -595,6 +675,7 @@ async function init() {
   })
 
   const internalDataDirNorm = resolve(resolvedData.dir).toLowerCase()
+  const iconsDirNorm = resolve(paths.icons).toLowerCase()
   const internalDataFiles = new Set(
     [paths.state, paths.window, paths.prices, paths.tasks, paths.screenshots].map((p) =>
       resolve(p).toLowerCase(),
@@ -603,6 +684,7 @@ async function init() {
   function isInternalDataFile(targetPath) {
     const norm = resolve(targetPath).toLowerCase()
     if (internalDataFiles.has(norm)) return true
+    if (norm === iconsDirNorm || norm.startsWith(iconsDirNorm + sep)) return true
     if (dirname(norm) === internalDataDirNorm) {
       const name = basename(norm)
       if (
@@ -845,6 +927,10 @@ async function init() {
       getDataDir: () => resolvedData.dir,
       getStateStore: () => stateStore,
       getTaskFeed: () => tasksCatalog,
+      getPriceScheduler: () => priceScheduler,
+      getItemIconCache: () => itemIconCache,
+      startPriceScheduler: () => priceScheduler?.start(),
+      triggerPowerResume: () => priceScheduler?.onResume(),
       pushStatus: (reason = 'watch') => pushStatus(reason),
       reconcileWatchers: () => watcher?.reconcile(),
       getWatchedPaths: () => watcher?.activePaths?.() || [],
@@ -863,6 +949,10 @@ async function init() {
   }
 
   await win.loadURL('app://guide/')
+
+  if (process.env.TARKOV_GUIDE_DISABLE_AUTO_PRICE !== '1') {
+    priceScheduler.start()
+  }
 }
 
 app.on('second-instance', () => {
@@ -881,6 +971,10 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  if (priceScheduler) {
+    priceScheduler.stop()
+    priceScheduler = null
+  }
   if (watcher) {
     watcher.close()
     watcher = null
@@ -896,6 +990,9 @@ app.on('window-all-closed', () => {
 })
 
 app.whenReady().then(() => {
+  powerMonitor.on('resume', () => {
+    priceScheduler?.onResume()
+  })
   powerMonitor.on('shutdown', () => {
     forceQuit = true
     saveBoundsImmediate()

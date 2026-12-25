@@ -4,6 +4,7 @@ import { equipmentView } from './equipment-view.js'
 
 const pages = { market: marketView, equipment: equipmentView }
 const titles = { market: '物品价值', equipment: '弹药与护甲' }
+const ITEM_ID_RE = /^[a-z0-9]{24}$/
 const numeric = new Intl.NumberFormat('zh-CN')
 const number = (n) => (Number.isFinite(n) ? numeric.format(n) : '—')
 const rub = (n) => (Number.isFinite(n) ? '₽' + number(n) : '暂无报价')
@@ -28,14 +29,41 @@ export function referenceView(services) {
     btn,
     modal,
     items: questItems,
+    getPriceStatus,
     bridge = window.tarkovGuide,
   } = services
   const getQuestItems = typeof questItems === 'function' ? questItems : () => questItems
   const b = (action, text, cls, label) => btn('ref:' + action, text, cls, label)
   let library, data, page
   let history = []
+  let priceStatus = typeof getPriceStatus === 'function' ? getPriceStatus() : null
   const dialog = $('dialog')
   let expiryTimer
+  const failedIcons = new Set()
+  let iconObserver = null
+
+  function formatPriceState(status, priceData) {
+    const asOf = priceData?.asOf || status?.asOf
+    if (status?.updating) return { text: '正在获取 PvE 报价…', cls: '' }
+    if (status?.lastError) {
+      return {
+        text: '更新失败，保留本地报价 · ' + localTime(asOf) + '（' + status.lastError + '）',
+        cls: 'red',
+      }
+    }
+    if (status?.lastSuccessAt) {
+      return { text: '已更新 · 最新扫描 ' + localTime(asOf), cls: '' }
+    }
+    return { text: 'PvE · 最新扫描 ' + localTime(asOf), cls: '' }
+  }
+
+  function applyPriceStateToData(target) {
+    if (!target) return
+    const info = formatPriceState(priceStatus, target.prices)
+    target.updating = Boolean(priceStatus?.updating)
+    target.priceMessage = info.text
+    target.priceMessageCls = info.cls
+  }
 
   function mergeQuestItems(baseItems) {
     const merged = { ...baseItems }
@@ -69,7 +97,11 @@ export function referenceView(services) {
     if (Number.isFinite(at)) expiryTimer = setTimeout(checkPrices, Math.max(1, at - Date.now()))
   }
   window.addEventListener('focus', checkPrices)
-  dialog.addEventListener('close', () => clearTimeout(expiryTimer))
+  dialog.addEventListener('close', () => {
+    clearTimeout(expiryTimer)
+    iconObserver?.disconnect()
+    iconObserver = null
+  })
 
   async function load() {
     const [raw, prices, basePreviews, more] = await Promise.all([
@@ -83,7 +115,7 @@ export function referenceView(services) {
     ])
     const baseItems = raw.items
     const mergedItems = mergeQuestItems(baseItems)
-    return {
+    const loaded = {
       ...raw,
       baseItems,
       items: mergedItems,
@@ -92,6 +124,8 @@ export function referenceView(services) {
       images: { ...basePreviews, ...more },
       find: searchIndex(mergedItems, raw.ammo, raw.armor),
     }
+    applyPriceStateToData(loaded)
+    return loaded
   }
 
   function resources() {
@@ -102,12 +136,62 @@ export function referenceView(services) {
     return library
   }
 
+  function loadLazyIcon(el) {
+    const id = el.dataset.iconId
+    if (!el.isConnected || !ITEM_ID_RE.test(id) || el.dataset.iconState !== 'loading') return
+    const img = new Image()
+    img.alt = ''
+    img.decoding = 'async'
+    img.onload = () => {
+      if (!el.isConnected) return
+      el.classList.remove('is-placeholder')
+      el.dataset.iconState = 'loaded'
+      el.replaceChildren(img)
+    }
+    img.onerror = () => {
+      if (!el.isConnected) return
+      failedIcons.add(id)
+      el.dataset.iconState = 'failed'
+    }
+    img.src = 'app://guide/icons/' + id + '.webp'
+  }
+
+  function observeIcons(root) {
+    const nodes = root.querySelectorAll('.item-image[data-icon-state="loading"]')
+    if (root.id === 'refList') {
+      // The list is replaced on each filter or sort. Release observers on removed rows.
+      iconObserver?.disconnect()
+      if (typeof IntersectionObserver === 'function') {
+        iconObserver = new IntersectionObserver((entries, observer) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue
+            observer.unobserve(entry.target)
+            loadLazyIcon(entry.target)
+          }
+        }, { root, rootMargin: '120px' })
+        for (const node of nodes) iconObserver.observe(node)
+        return
+      }
+    }
+    for (const node of nodes) loadLazyIcon(node)
+  }
+
   function thumbnail(id) {
     const src = data.images[id]
-    const fallback = data.armor[id] ? 'shield' : data.ammo[id] ? 'target' : 'backpack'
+    if (src) {
+      return '<span class="item-image" data-icon-state="bundled"><img alt="" src="data:image/webp;base64,' + src + '"></span>'
+    }
+    if (!ITEM_ID_RE.test(id)) {
+      return '<span class="item-image is-placeholder" data-icon-state="placeholder">' + icon('image', 20) + '</span>'
+    }
+    const attrState = failedIcons.has(id) ? 'failed' : 'loading'
     return (
-      '<span class="item-image">' +
-      (src ? '<img alt="" src="data:image/webp;base64,' + src + '">' : icon(fallback, 20)) +
+      '<span class="item-image is-placeholder" data-icon-id="' +
+      esc(id) +
+      '" data-icon-state="' +
+      attrState +
+      '">' +
+      icon('image', 20) +
       '</span>'
     )
   }
@@ -160,26 +244,9 @@ export function referenceView(services) {
     inspect()
   }
 
-  // The user can close and reopen a different item while the shared quote request is in flight.
-  async function updatePrices() {
-    if (data.updating) return
-    data.updating = true
-    data.priceMessage = '正在获取 PvE 报价…'
-    page.timestamp()
-    try {
-      const next = await bridge.updatePrices()
-      if (!next?.asOf || !next?.prices) throw Error()
-      data.prices = next
-      data.priceMessage = '已更新 · 最新扫描 ' + localTime(next.asOf)
-    } catch {
-      data.priceMessage = '更新失败，保留本地报价 · ' + localTime(data.prices.asOf)
-    } finally {
-      data.updating = false
-      if (dialog.open && $('priceClock')) {
-        page.timestamp()
-        page.sync()
-      }
-    }
+  // The shared IPC notification updates whichever dialog is open when the request settles.
+  function updatePrices() {
+    if (!data.updating) void bridge.updatePrices().catch(() => {})
   }
 
   function showList() {
@@ -221,12 +288,15 @@ export function referenceView(services) {
       rub,
       localTime,
       scheduleExpiry,
+      observeIcons,
     }
     page = { kind, inspect: !!options.id, ...pages[kind](ui, options) }
     restore()
   }
 
   async function show(kind, options) {
+    // Allow transient icon errors to retry on reopen while main-process 404 negative cache still suppresses known 404s.
+    failedIcons.clear()
     modal(titles[kind], '<p id="refLoading" role="status">正在读取本地资料…</p>')
     const marker = $('refLoading')
     try {
@@ -267,5 +337,23 @@ export function referenceView(services) {
       }).catch(() => {})
     }
   }
-  return { show, restore, sync, updateCatalog, action }
+  function applyPriceUpdate(payload) {
+    if (payload?.status) priceStatus = Object.assign({}, priceStatus || {}, payload.status)
+    const applyTo = (target) => {
+      if (!target) return
+      const hasPrices = Boolean(payload?.prices?.asOf && payload?.prices?.prices)
+      if (hasPrices) target.prices = payload.prices
+      applyPriceStateToData(target)
+      if (target === data && dialog.open && $('priceClock')) {
+        page?.timestamp?.()
+        if (hasPrices) page?.sync?.()
+      }
+    }
+    if (data) applyTo(data)
+    else if (library) {
+      void library.then(applyTo).catch(() => {})
+    }
+  }
+
+  return { show, restore, sync, updateCatalog, applyPriceUpdate, action }
 }

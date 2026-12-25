@@ -12,11 +12,11 @@ function usable(next, previous) {
   return known.length >= ids.length * 0.95 && known.some((id) => next.prices[id].low)
 }
 
-// No player or request data is needed here. Never fetch on startup or during log polling.
-export function priceFeed({ bundle, cache, request = fetch }) {
+// Only an explicit update from the scheduler goes online. Reading the cache stays local.
+export function priceFeed({ bundle, cache, request = fetch, now = Date.now }) {
   let saved,
     pending,
-    lastFetch = 0
+    lastFetch = null
   function current() {
     if (!saved) {
       saved = JSON.parse(readFileSync(bundle, 'utf8'))
@@ -39,15 +39,18 @@ export function priceFeed({ bundle, cache, request = fetch }) {
     if (!usable(next, current())) throw Error('Stale or incomplete PvE prices')
     writeAtomicSync(cache, JSON.stringify(next))
     saved = next
-    lastFetch = Date.now()
+    lastFetch = now()
     return saved
   }
 
   return {
     current,
-    update() {
-      if (Date.now() - lastFetch < 60000) return Promise.resolve(saved)
-      pending ??= download().finally(() => {
+    update({ force = false } = {}) {
+      if (pending) return pending
+      if (!force && lastFetch !== null && now() - lastFetch < 60000) return Promise.resolve(current())
+      // A failed forced refresh must not make a subsequent retry report a cached success.
+      lastFetch = null
+      pending = download().finally(() => {
         pending = null
       })
       return pending

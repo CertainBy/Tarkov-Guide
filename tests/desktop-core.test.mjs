@@ -13,7 +13,7 @@ import {
 } from '../src/window-state.mjs'
 import { checkForUpdate, compareSemver, parseSemver } from '../src/updater.mjs'
 import {
-  CSP_HEADER, isAllowedExternalUrl, isTrustedRendererUrl, MIME_TYPES, resolveAssetPath,
+  CSP_HEADER, isAllowedExternalUrl, isTrustedRendererUrl, MIME_TYPES, resolveAssetPath, resolveIconRequest,
 } from '../src/protocol-assets.mjs'
 import maps from '../web/maps.json' with { type: 'json' }
 
@@ -37,6 +37,7 @@ test('指定的数据目录优先并自动创建，五种存档各自独立', (t
     prices: join(dir, 'prices.json'),
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),
+    icons: join(dir, 'icons'),
   })
 })
 
@@ -532,7 +533,7 @@ test('窗口偏好仅写入已知有效字段，重启保留，损坏后使用�
   const result = store.update({ closeToTray: true, hotkeyEnabled: false, hotkey: 'G', maximized: 'no' })
   assert.deepEqual(result, {
     bounds, maximized: true, alwaysOnTop: true, closeToTray: true, hotkeyEnabled: false, hotkey: 'Alt+F9',
-    taskLogAutoRefresh: true, taskCatalogAutoUpdate: false,
+    taskLogAutoRefresh: true, taskCatalogAutoUpdate: false, priceAutoRefresh: true,
   })
   assert.deepEqual(createWindowStateStore(file).load(), result)
   assert.deepEqual(readJson(file), result)
@@ -543,19 +544,21 @@ test('窗口偏好仅写入已知有效字段，重启保留，损坏后使用�
   }
 })
 
-test('旧窗口设置默认自动刷新任务日志、关闭任务目录自动更新，两个偏好只接受布尔值', (t) => {
+test('旧窗口设置默认自动刷新任务日志与报价、关闭任务目录自动更新，各偏好只接受布尔值', (t) => {
   const file = join(tempDir(t), 'window.json')
   const store = createWindowStateStore(file)
-  const defaults = { taskLogAutoRefresh: true, taskCatalogAutoUpdate: false }
-  const changed = { taskLogAutoRefresh: false, taskCatalogAutoUpdate: true }
-  for (const invalid of [{}, { taskLogAutoRefresh: 0, taskCatalogAutoUpdate: 'true' }]) {
+  const defaults = { taskLogAutoRefresh: true, taskCatalogAutoUpdate: false, priceAutoRefresh: true }
+  const changed = { taskLogAutoRefresh: false, taskCatalogAutoUpdate: true, priceAutoRefresh: false }
+  for (const invalid of [{}, { taskLogAutoRefresh: 0, taskCatalogAutoUpdate: 'true', priceAutoRefresh: 'false' }]) {
     writeFileSync(file, JSON.stringify({ alwaysOnTop: true, ...invalid }))
     assert.deepEqual(store.load(), { ...DEFAULT_WINDOW_PREFS, alwaysOnTop: true, ...defaults })
   }
   store.update({ taskLogAutoRefresh: false })
   store.update({ taskCatalogAutoUpdate: true })
+  store.update({ priceAutoRefresh: false })
   const expected = { ...DEFAULT_WINDOW_PREFS, alwaysOnTop: true, ...changed }
   assert.deepEqual(store.update({ taskLogAutoRefresh: 'true', taskCatalogAutoUpdate: null }), expected)
+  assert.deepEqual(store.update({ priceAutoRefresh: 1 }), expected)
   assert.deepEqual(createWindowStateStore(file).load(), expected)
 })
 
@@ -652,6 +655,23 @@ test('app 同源页面、ES 模块、地图与许可文件解析到 web 根目�
   assert.match(CSP_HEADER, /img-src 'self' blob: data:/)
   assert.match(CSP_HEADER, /frame-ancestors 'none'/)
   assert.doesNotMatch(CSP_HEADER, /unsafe-eval/)
+})
+
+test('物品图标仅接受同源、单层、精确 ID 的 WEBP 路径，CSP 不增加外部来源', () => {
+  const id = '57347ca924597744596b4e71'
+  const path = '/icons/' + id + '.webp'
+  assert.deepEqual(resolveIconRequest('app://guide' + path), { id, mimeType: 'image/webp' })
+  assert.equal(resolveAssetPath('app://guide' + path, resolve('web')), null)
+  for (const origin of ['https://guide', 'app://other', 'app://user@guide', 'app://guide:80', 'file://guide']) {
+    assert.equal(resolveIconRequest(origin + path), null)
+  }
+  for (const name of [id + '.png', id + '.webp/extra', id.toUpperCase() + '.webp', id.slice(1) + '.webp',
+    'z' + id + '.webp', '../icons/' + id + '.webp', '%2e%2e/icons/' + id + '.webp', '..%2f' + id + '.webp',
+    '..%5c' + id + '.webp', 'x\\' + id + '.webp', id + '.webp%00']) {
+    assert.equal(resolveIconRequest('app://guide/icons/' + name), null, name)
+  }
+  assert.equal(CSP_HEADER,
+    "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
 })
 
 test('拒绝伪造来源、路径穿越、编码分隔符以及非白名单静态资源', () => {

@@ -25,6 +25,7 @@ const bridge = window.tarkovGuide
 let initialized = false
 let queuedCatalog = null
 let queuedStatus = null
+let queuedPriceUpdate = null
 bridge.onTaskCatalogChanged?.((catalog) => {
   if (!initialized) {
     if (!queuedCatalog || (catalog?.revision || 0) >= (queuedCatalog.revision || 0)) queuedCatalog = catalog
@@ -38,6 +39,13 @@ bridge.onStatusUpdated?.((envelope) => {
     return
   }
   applyStatus(envelope)
+})
+bridge.onPricesUpdated?.((payload) => {
+  if (!initialized) {
+    queuedPriceUpdate = payload
+    return
+  }
+  applyPriceUpdate(payload)
 })
 const [maps, icons, boot] = await Promise.all([
   ...['maps.json', 'icons.json'].map(json),
@@ -104,8 +112,22 @@ let desktopPrefs = Object.assign(
     hotkey: 'Alt+M',
     taskLogAutoRefresh: true,
     taskCatalogAutoUpdate: false,
+    priceAutoRefresh: true,
   },
   boot?.prefs || {},
+)
+let priceStatus = Object.assign(
+  {
+    enabled: desktopPrefs.priceAutoRefresh !== false,
+    updating: false,
+    asOf: null,
+    lastSuccessAt: null,
+    lastAttemptAt: null,
+    lastError: '',
+    lastTrigger: '',
+    nextRefreshAt: null,
+  },
+  boot?.priceStatus || {},
 )
 let hotkeyStatus = boot?.hotkeyStatus || {
   enabled: Boolean(desktopPrefs.hotkeyEnabled),
@@ -226,6 +248,7 @@ const reference = referenceView({
   modal,
   bridge,
   items: () => items,
+  getPriceStatus: () => priceStatus,
 })
 const onMap = (t) => t.maps.includes(key)
 const visibleGoals = () =>
@@ -1517,6 +1540,73 @@ function updateSettingsSyncSection() {
     resetBtn.hidden = taskCatalogMeta.source !== 'cache'
     resetBtn.disabled = taskCatalogResetting
   }
+  updateSettingsPriceSection()
+}
+function priceSummaryText() {
+  if (Number.isFinite(priceStatus?.asOf)) {
+    return '本地报价 · 最新扫描 ' + formatDateTime(priceStatus.asOf)
+  }
+  return '本地 PvE 报价缓存'
+}
+function updateSettingsPriceSection() {
+  const summaryEl = $('priceCatalogSummary')
+  if (summaryEl) summaryEl.textContent = priceSummaryText()
+  const btnEl = $('settingsPriceUpdate')
+  if (btnEl) {
+    btnEl.disabled = Boolean(priceStatus?.updating)
+    const lbl = btnEl.querySelector('.btn-label')
+    if (lbl) lbl.textContent = priceStatus?.updating ? '更新中…' : '立即更新报价'
+  }
+  const statusEl = $('settingsPriceStatus')
+  if (!statusEl) return
+  let info
+  if (priceStatus?.updating) {
+    info = { cls: 'muted', text: '正在从 Tarkov.dev 获取最新 PvE 报价…' }
+  } else if (priceStatus?.lastError) {
+    const cachedText = Number.isFinite(priceStatus?.asOf)
+      ? ' · 已保留本地缓存（' + formatDateTime(priceStatus.asOf) + '）'
+      : ' · 已保留本地缓存'
+    const attemptText = Number.isFinite(priceStatus?.lastAttemptAt)
+      ? ' · 尝试于 ' + formatClock(priceStatus.lastAttemptAt)
+      : ''
+    info = {
+      cls: 'red',
+      text: '自动/手动更新失败：' + priceStatus.lastError + cachedText + attemptText,
+    }
+  } else if (Number.isFinite(priceStatus?.lastSuccessAt)) {
+    const nextText =
+      desktopPrefs.priceAutoRefresh !== false && Number.isFinite(priceStatus?.nextRefreshAt)
+        ? ' · 下次自动刷新 ' + formatClock(priceStatus.nextRefreshAt)
+        : ''
+    info = {
+      cls: 'green',
+      text: '已更新（' + formatClock(priceStatus.lastSuccessAt) + '）' + nextText,
+    }
+  } else if (desktopPrefs.priceAutoRefresh !== false) {
+    const nextText = Number.isFinite(priceStatus?.nextRefreshAt)
+      ? '，下次自动刷新 ' + formatClock(priceStatus.nextRefreshAt)
+      : ''
+    info = {
+      cls: 'muted',
+      text: '已开启自动更新（启动异步刷新一次，之后每 2 小时及休眠唤醒到期后刷新' + nextText + '）。',
+    }
+  } else {
+    info = {
+      cls: 'muted',
+      text: '自动更新已关闭，仅在手动点击「更新报价」时联网。',
+    }
+  }
+  statusEl.className = 'sync-inline-status ' + info.cls
+  statusEl.textContent = info.text
+}
+function applyPriceUpdate(payload) {
+  if (payload?.status) {
+    priceStatus = Object.assign({}, priceStatus, payload.status)
+  }
+  reference.applyPriceUpdate(payload)
+  if (dlg.open && $('desktopPrefsBox')) {
+    updateSettingsPriceSection()
+  }
 }
 function applyTaskCatalog(catalog) {
   if (!catalog || !Array.isArray(catalog.tasks) || !catalog.items || typeof catalog.items !== 'object') return false
@@ -2016,6 +2106,25 @@ function settings() {
         'row locate-opt ' + (desktopPrefs.taskCatalogAutoUpdate ? 'on' : ''),
       ) +
       '<p id="settingsTaskCatalogStatus" class="sync-inline-status muted" role="status"></p>' +
+      '<h3>物品报价（Tarkov.dev）</h3>' +
+      '<div class="update-row"><div><strong>PvE 物品报价</strong><small id="priceCatalogSummary">' +
+      esc(priceSummaryText()) +
+      '</small></div>' +
+      btn(
+        'update-prices-settings',
+        icon('refresh-cw', 15) + '<span class="btn-label">立即更新报价</span>',
+        'secondary',
+        '',
+        ' id="settingsPriceUpdate"',
+      ) +
+      '</div>' +
+      btn(
+        'pref:priceAutoRefresh',
+        '<div><strong>自动更新 PvE 物品报价</strong><small>默认开启；启动时异步刷新一次，每 2 小时及系统休眠唤醒到期后自动刷新，失败保留缓存</small></div>' +
+          icon(desktopPrefs.priceAutoRefresh !== false ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.priceAutoRefresh !== false ? 'on' : ''),
+      ) +
+      '<p id="settingsPriceStatus" class="sync-inline-status muted" role="status"></p>' +
       '<h3>桌面窗口与快捷键</h3><div id="desktopPrefsBox">' +
       btn(
         'pref:alwaysOnTop',
@@ -2427,6 +2536,9 @@ function dispatch(a, triggerEl = null) {
     case 'reset-task-catalog':
       void triggerTaskCatalogReset()
       break
+    case 'update-prices-settings':
+      void bridge.updatePrices().catch(() => {})
+      break
     case 'market':
     case 'equipment':
       reference.show(cmd)
@@ -2446,12 +2558,21 @@ function dispatch(a, triggerEl = null) {
     case 'pref':
       void (async () => {
         if (
-          !['alwaysOnTop', 'closeToTray', 'hotkeyEnabled', 'taskLogAutoRefresh', 'taskCatalogAutoUpdate'].includes(
-            id,
-          )
+          ![
+            'alwaysOnTop',
+            'closeToTray',
+            'hotkeyEnabled',
+            'taskLogAutoRefresh',
+            'taskCatalogAutoUpdate',
+            'priceAutoRefresh',
+          ].includes(id)
         )
           return
-        const nextVal = !(id === 'taskLogAutoRefresh' ? desktopPrefs.taskLogAutoRefresh !== false : desktopPrefs[id])
+        const nextVal = !(
+          id === 'taskLogAutoRefresh' || id === 'priceAutoRefresh'
+            ? desktopPrefs[id] !== false
+            : desktopPrefs[id]
+        )
         const res = await bridge.updatePrefs({ [id]: nextVal })
         if (res?.prefs) desktopPrefs = Object.assign({}, desktopPrefs, res.prefs)
         if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
@@ -2967,6 +3088,10 @@ if (queuedCatalog) {
 if (queuedStatus) {
   applyStatus(queuedStatus)
   queuedStatus = null
+}
+if (queuedPriceUpdate) {
+  applyPriceUpdate(queuedPriceUpdate)
+  queuedPriceUpdate = null
 }
 new ResizeObserver(() => {
   contours()

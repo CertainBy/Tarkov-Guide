@@ -14,6 +14,7 @@ export async function launchDesktopGuide({
   game,
   dataDir,
   userDataDir,
+  entryPoint = appRoot,
   extraEnv = {},
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pve-electron-'))
@@ -27,6 +28,8 @@ export async function launchDesktopGuide({
     ...process.env,
     TARKOV_GUIDE_TEST_MODE: '1',
     TARKOV_GUIDE_ALLOW_MULTI_INSTANCE: '1',
+    TARKOV_GUIDE_DISABLE_AUTO_PRICE: '1',
+    TARKOV_GUIDE_DISABLE_ICON_CDN: '1',
     TARKOV_GUIDE_DATA_DIR: data,
     TARKOV_GUIDE_USER_DATA_DIR: userData,
     EFT_LOGS: logsDir,
@@ -37,11 +40,13 @@ export async function launchDesktopGuide({
   if (extraEnv.EFT_SHOTS !== undefined) env.EFT_SHOTS = extraEnv.EFT_SHOTS
 
   const electronApp = await electron.launch({
-    args: [appRoot],
+    args: [entryPoint],
     cwd: appRoot,
     env,
   })
 
+  const pageErrors = []
+  electronApp.context().on('weberror', (event) => pageErrors.push(event.error().message))
   const page = await electronApp.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#navigation button').first().waitFor({ timeout: 10000 })
@@ -75,6 +80,7 @@ export async function launchDesktopGuide({
     tasksFile: join(data, 'tasks.json'),
     electronApp,
     page,
+    pageErrors,
     setViewport,
     async setHook(fn, arg) {
       return electronApp.evaluate(fn, arg)

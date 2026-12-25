@@ -99,6 +99,7 @@ export function marketView(ui, { id } = {}) {
       <p class="ref-note ${stale ? 'gold' : ''}">${icon('clock-3', 14)} ${marketTime}</p>
       ${data.ammo[selected] || data.armor[selected] ? b('gear:' + selected, icon('shield', 15) + '查看装备参数', 'textlink') : ''}`
     panel.scrollTop = 0
+    ui.observeIcons(panel)
   }
 
   function line(key) {
@@ -151,6 +152,7 @@ export function marketView(ui, { id } = {}) {
           : '') || '<div class="empty">没有匹配物品<br>' + b('reset', '清空筛选', 'textlink') + '</div>'
     list.scrollTop = scroll
     details()
+    ui.observeIcons(list)
     ui.scheduleExpiry(expires)
   }
 
@@ -166,6 +168,7 @@ export function marketView(ui, { id } = {}) {
     const target = $('priceClock')
     if (!target) return
     target.textContent = data.priceMessage || 'PvE · 最新扫描 ' + localTime(data.prices.asOf)
+    target.className = 'ref-heading-meta' + (data.priceMessageCls ? ' ' + data.priceMessageCls : '')
     $('priceUpdate').disabled = !!data.updating
   }
 
