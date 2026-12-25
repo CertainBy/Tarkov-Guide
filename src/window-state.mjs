@@ -127,7 +127,8 @@ function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
   }
   const overlayBounds = input?.overlayBounds
   if (overlayBounds) {
-    for (const key of ['width', 'height']) prefs.overlayBounds[key] = Math.max(260, size(overlayBounds[key], previous.overlayBounds[key]))
+    prefs.overlayBounds.width = Math.max(260, size(overlayBounds.width, previous.overlayBounds.width))
+    prefs.overlayBounds.height = Math.max(220, size(overlayBounds.height, previous.overlayBounds.height))
     if (Number.isFinite(overlayBounds.x) && Number.isFinite(overlayBounds.y)) {
       prefs.overlayBounds.x = Math.round(overlayBounds.x)
       prefs.overlayBounds.y = Math.round(overlayBounds.y)

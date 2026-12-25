@@ -75,6 +75,7 @@ export async function launchDesktopGuide({
     dataDir: data,
     userDataDir: userData,
     config: join(data, 'screenshots.txt'),
+    logConfig: join(data, 'logs.txt'),
     stateFile: join(data, 'state.json'),
     windowFile: join(data, 'window.json'),
     tasksFile: join(data, 'tasks.json'),
@@ -94,6 +95,11 @@ export async function launchDesktopGuide({
     async setPickFolder(value) {
       await electronApp.evaluate((_e, selected) => {
         globalThis.__tarkovTestHooks.pickFolder = async () => selected
+      }, value)
+    },
+    async setPickLogFolder(value) {
+      await electronApp.evaluate((_e, selected) => {
+        globalThis.__tarkovTestHooks.pickLogFolder = async () => selected
       }, value)
     },
     async setExportPath(targetPath) {

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { monitor } from '../src/guide-monitor.mjs'
-import { FolderError, screenshotFolders } from '../src/screenshot-folders.mjs'
+import { monitor, parseSteamLibraryFolders, resolveLogCandidates, resolveLogFolderPath } from '../src/guide-monitor.mjs'
+import { FolderError, logFolders, screenshotFolders } from '../src/screenshot-folders.mjs'
 import { localStamp } from '../web/core.js'
 
 function fixture(t, picker) {
@@ -138,4 +138,100 @@ test('手工写入非法 UNC 路径或配置文件不可读时安全回退默认
   const fromDir = screenshotFolders({ ...options, config: unreadableDirConfig }).current()
   assert.equal(fromDir.shotConfig.custom, '')
   assert.deepEqual(fromDir.shots, [game])
+})
+
+test('resolveLogFolderPath、parseSteamLibraryFolders 与 resolveLogCandidates 覆盖 Steam build/Logs 与 BSG 路径', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pve-log-detect-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const steamLib = join(root, 'SteamLibrary')
+  const steamGame = join(steamLib, 'steamapps', 'common', 'Escape from Tarkov')
+  const steamLogs = join(steamGame, 'build', 'Logs')
+  const bsgGame = join(root, 'BSG', 'EFT')
+  const bsgLogs = join(bsgGame, 'Logs')
+  mkdirSync(join(steamLogs, 'log_2026_12_25'), { recursive: true })
+  mkdirSync(bsgLogs, { recursive: true })
+
+  const vdf = `"libraryfolders"\n{\n  "0"\n  {\n    "path" "C:\\\\Program Files (x86)\\\\Steam"\n  }\n  "1"\n  {\n    "path" "${steamLib.replace(/\\/g, '\\\\')}"\n  }\n}\n`
+  assert.deepEqual(parseSteamLibraryFolders(vdf), ['C:\\Program Files (x86)\\Steam', steamLib])
+  assert.deepEqual(resolveLogFolderPath(steamGame), { path: steamLogs, autoResolved: true, pendingCreation: false })
+  assert.deepEqual(resolveLogFolderPath(steamLogs), { path: steamLogs, autoResolved: false, pendingCreation: false })
+
+  const freshGame = join(root, 'FreshSteamEFT')
+  mkdirSync(join(freshGame, 'build'), { recursive: true })
+  writeFileSync(join(freshGame, 'build', 'EscapeFromTarkov.exe'), '')
+  assert.deepEqual(resolveLogFolderPath(freshGame), {
+    path: join(freshGame, 'build', 'Logs'),
+    autoResolved: true,
+    pendingCreation: true,
+  })
+  assert.equal(
+    resolveLogCandidates({
+      registryGameDirs: [join(root, 'Missing')],
+      bsgRootDir: bsgGame,
+      steamLibraries: [steamLib],
+      fallbackDirs: [],
+    }),
+    steamLogs,
+  )
+  assert.equal(
+    resolveLogCandidates({
+      bsgRootDir: bsgGame,
+      steamLibraries: [],
+      fallbackDirs: [],
+    }),
+    bsgLogs,
+  )
+})
+
+test('logFolders 支持选择游戏根目录自动解析 Logs、持久化写入与 EFT_LOGS 临时会话隔离', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pve-log-folders-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const missingDefault = join(root, 'DefaultMissing', 'Logs')
+  const steamGame = join(root, 'SteamEFT')
+  const steamLogs = join(steamGame, 'build', 'Logs')
+  const session = join(steamLogs, 'log_2026')
+  mkdirSync(session, { recursive: true })
+  const start = localStamp(new Date(Date.now() - 30000))
+  writeFileSync(
+    join(session, 'eft application.log'),
+    start + '|application|Session mode: Pve\n' + start + '|application|Location: bigmap\n',
+  )
+  const config = join(root, 'data', 'logs.txt')
+  const manager = logFolders({ config, defaultLog: missingDefault, picker: async () => steamGame })
+  const scan = monitor({ logs: missingDefault, logDirectories: manager })
+  assert.equal(scan().logsFound, false)
+
+  const picked = await manager.change({ action: 'pick' })
+  assert.deepEqual(picked, { cancelled: false, path: steamLogs, autoResolved: true, pendingCreation: false })
+  assert.equal(readFileSync(config, 'utf8'), steamLogs)
+
+  const freshGame = join(root, 'FreshBsgEFT')
+  mkdirSync(freshGame, { recursive: true })
+  writeFileSync(join(freshGame, 'EscapeFromTarkov.exe'), '')
+  const freshSaved = await manager.change({ action: 'save', path: freshGame })
+  assert.deepEqual(freshSaved, {
+    cancelled: false,
+    path: join(freshGame, 'Logs'),
+    autoResolved: true,
+    pendingCreation: true,
+  })
+  assert.equal(readFileSync(config, 'utf8'), join(freshGame, 'Logs'))
+  await manager.change({ action: 'save', path: steamGame })
+  const after = scan()
+  assert.equal(after.logsFound, true)
+  assert.equal(after.count, 1)
+  assert.equal(after.logPath, steamLogs)
+  assert.equal(logFolders({ config, defaultLog: missingDefault }).current().logs, steamLogs)
+
+  await assert.rejects(manager.change({ action: 'save', path: join(root, 'nope') }), folderError(400))
+  await manager.change({ action: 'reset' })
+  assert.equal(readFileSync(config, 'utf8'), '')
+  assert.equal(scan().logsFound, false)
+
+  await manager.change({ action: 'save', path: steamGame })
+  const tempManager = logFolders({ config, defaultLog: missingDefault, override: missingDefault })
+  assert.equal(tempManager.current().logConfig.temporary, true)
+  await tempManager.change({ action: 'save', path: steamGame })
+  await tempManager.change({ action: 'reset' })
+  assert.equal(readFileSync(config, 'utf8'), steamLogs)
 })

@@ -35,6 +35,7 @@ test('指定的数据目录优先并自动创建，五种存档各自独立', (t
     dir,
     state: join(dir, 'state.json'),
     screenshots: join(dir, 'screenshots.txt'),
+    logs: join(dir, 'logs.txt'),
     prices: join(dir, 'prices.json'),
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),
@@ -558,7 +559,7 @@ test('overlay preferences preserve legacy settings, clamp dimensions and opacity
     overlayClickThrough: true, overlayFollowRaid: false, overlayHotkeyEnabled: false,
     overlayHotkey: 'option+n', overlayLockHotkey: 'control+shift+l',
   })
-  assert.deepEqual(changed.overlayBounds, { x: -120, y: 80, width: 260, height: 260 })
+  assert.deepEqual(changed.overlayBounds, { x: -120, y: 80, width: 260, height: 220 })
   assert.equal(changed.overlayOpacity, 0.88)
   assert.equal(changed.overlayClickThrough, true)
   assert.equal(changed.overlayFollowRaid, false)
@@ -719,8 +720,9 @@ test('物品图标仅接受同源、单层、精确 ID 的 WEBP 路径，CSP 不
   ]) assert.equal(isAllowedRemoteGuideUrl(url), true)
   for (const url of [null, 'http://static.wikia.nocookie.net/a.jpg', 'https://evil.example/a.jpg',
     'https://user:pass@static.wikia.nocookie.net/a.jpg', 'https://static.wikia.nocookie.net/',
-    'https://static.wikia.nocookie.net:444/a.jpg', 'https://static.wikia.nocookie.net/a\\b.jpg',
-    'https://static.wikia.nocookie.net/a.jpg\n']) assert.equal(isAllowedRemoteGuideUrl(url), false)
+    'https://static.wikia.nocookie.net:443/a.jpg', 'https://static.wikia.nocookie.net:444/a.jpg',
+    'https://static.wikia.nocookie.net/a\\b.jpg', 'https://static.wikia.nocookie.net/a.jpg\n',
+    'https://static.wikia.nocookie.net/a.jpg\u0085']) assert.equal(isAllowedRemoteGuideUrl(url), false)
 })
 
 test('onlineTaskGuides defaults to disabled and persists boolean updates', (t) => {

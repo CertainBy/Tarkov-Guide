@@ -54,7 +54,7 @@ function watchPlan(shots, logs) {
   return plan
 }
 
-export function watchHub({ logs, directories, onChange, shotMs = 100, logMs = 250, watch = fs.watch }) {
+export function watchHub({ logs, logDirectories, directories, onChange, shotMs = 100, logMs = 250, watch = fs.watch }) {
   const active = new Map()
   const timers = new Map()
   let closed = false
@@ -96,7 +96,8 @@ export function watchHub({ logs, directories, onChange, shotMs = 100, logMs = 25
   function reconcile() {
     if (closed) return
     const shots = directories?.watchPaths ? directories.watchPaths() : directories?.current()?.shots || []
-    const plan = watchPlan(shots, logs)
+    const activeLogs = typeof logDirectories?.watchPath === 'function' ? logDirectories.watchPath() : logs
+    const plan = watchPlan(shots, activeLogs)
     for (const [key, entry] of active) {
       if (!plan.has(key)) drop(key, entry)
     }

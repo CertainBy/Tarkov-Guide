@@ -134,7 +134,7 @@ function updateHud() {
   followBtn.innerHTML = icon('radio', 14)
   followBtn.classList.toggle('is-active', followOn)
   followBtn.setAttribute('aria-pressed', String(followOn))
-  followBtn.title = followOn ? '战局自动跟随：开启（点击暂停跟随）' : '战局自动跟随：已暂停（点击开启）'
+  followBtn.title = followOn ? '战局自动跟随：开（点此暂停）' : '战局自动跟随：关（点此开启）'
 
   const pct = Math.round(Math.max(0.5, Math.min(1, Number(prefs.overlayOpacity) || 0.9)) * 100)
   const slider = $('ovOpacity')
@@ -149,7 +149,7 @@ function updateHud() {
   lockBtn.innerHTML = icon(locked ? 'lock' : 'lock-open', 14)
   lockBtn.classList.toggle('is-locked', locked)
   lockBtn.setAttribute('aria-pressed', String(locked))
-  lockBtn.title = locked ? '鼠标穿透已开启（按 ' + lockKey + ' 解锁）' : '开启鼠标穿透（' + lockKey + '）'
+  lockBtn.title = locked ? '鼠标穿透已开，按 ' + lockKey + ' 解锁' : '开启鼠标穿透（' + lockKey + '）'
 
   $('ovMainBtn').innerHTML = icon('square-arrow-out-up-right', 14)
   $('ovHideBtn').innerHTML = icon('x', 14)
@@ -163,7 +163,9 @@ function updateHud() {
   const banner = $('ovLockBanner')
   banner.hidden = !locked
   if (locked) {
-    banner.innerHTML = icon('lock', 13) + '<span>鼠标穿透中 · 按 ' + esc(lockKey) + ' 或托盘解锁</span>'
+    banner.innerHTML = icon('lock', 13) + '<span>穿透中 · ' + esc(lockKey) + ' 解锁</span>'
+  } else {
+    banner.textContent = ''
   }
 
   const coords = $('ovCoords')
@@ -334,6 +336,21 @@ function applyPrefs(payload) {
 // Drag the frameless overlay window via main-process moveBy so focusable:false never loses dragging or steals focus.
 const dragHandle = $('overlayDrag')
 let winDrag = null
+let moveInFlight = false
+let pendingDx = 0
+let pendingDy = 0
+function flushOverlayMove() {
+  if (moveInFlight || (pendingDx === 0 && pendingDy === 0)) return
+  const dx = pendingDx
+  const dy = pendingDy
+  pendingDx = 0
+  pendingDy = 0
+  moveInFlight = true
+  void bridge.moveBy(dx, dy).catch(() => {}).finally(() => {
+    moveInFlight = false
+    if (pendingDx !== 0 || pendingDy !== 0) flushOverlayMove()
+  })
+}
 dragHandle.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || prefs.overlayClickThrough) return
   dragHandle.setPointerCapture(e.pointerId)
@@ -347,7 +364,9 @@ dragHandle.addEventListener('pointermove', (e) => {
   if (dx === 0 && dy === 0) return
   winDrag.x += dx
   winDrag.y += dy
-  void bridge.moveBy(dx, dy)
+  pendingDx += dx
+  pendingDy += dy
+  flushOverlayMove()
 })
 dragHandle.addEventListener('lostpointercapture', () => {
   winDrag = null
@@ -430,6 +449,7 @@ bridge.onStatusUpdated?.((envelope) => {
 })
 
 initialized = true
+canvas.drawContours()
 switchMap(state.map, { floorIndex: state.floor, resetDynamic: false, fitView: true })
 if (boot?.statusEnvelope) applyStatus(boot.statusEnvelope)
 if (queuedPrefs) {
@@ -445,7 +465,15 @@ if (queuedStatus) {
   queuedStatus = null
 }
 
+let lastGridWidth = grid.clientWidth
+let lastGridHeight = grid.clientHeight
 new ResizeObserver(() => {
+  const width = grid.clientWidth
+  const height = grid.clientHeight
+  if (width <= 0 || height <= 0) return
+  if (width === lastGridWidth && height === lastGridHeight) return
+  lastGridWidth = width
+  lastGridHeight = height
   canvas.drawContours()
   canvas.fit()
 }).observe(grid)

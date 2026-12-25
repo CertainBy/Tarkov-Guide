@@ -382,9 +382,9 @@ try {
     shotsFound: true,
     mode: 'pve',
     raid: { key: 'Woods', stamp: new Date().toISOString() },
-    shotConfig: { custom: 'D:\\Documents\\ShareX\\Screenshots', temporary: false, canPick: true },
+    shotConfig: { custom: 'D:\\Documents\\CustomShots\\Screenshots', temporary: false, canPick: true },
     shotFolders: [
-      { path: 'D:\\Documents\\ShareX\\Screenshots', state: 'plain' },
+      { path: 'D:\\Documents\\CustomShots\\Screenshots', state: 'plain' },
       { path: 'D:\\Documents\\Escape from Tarkov\\Screenshots', state: 'missing' },
     ],
     shot: null,
@@ -394,7 +394,7 @@ try {
   await p.locator('#area strong').filter({ hasText: '森林' }).waitFor({ timeout: 5000 })
   assert.equal(await p.locator('.you').count(), 0)
   await click('position')
-  assert.match(await p.locator('#shotFolders').innerText(), /ShareX[\s\S]*无坐标/)
+  assert.match(await p.locator('#shotFolders').innerText(), /CustomShots[\s\S]*无坐标/)
   assert.match(await p.locator('#shotFolders').innerText(), /尚未创建/)
   await p.fill('#shot', 'EscapeFromTarkov_example.jpg')
   await click('paste')

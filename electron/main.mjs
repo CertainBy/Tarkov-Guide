@@ -19,7 +19,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { detectGameFoldersAsync, monitor } from '../src/guide-monitor.mjs'
-import { FolderError, screenshotFolders } from '../src/screenshot-folders.mjs'
+import { FolderError, logFolders, screenshotFolders } from '../src/screenshot-folders.mjs'
 import { priceFeed } from '../src/price-feed.mjs'
 import { createPriceScheduler } from '../src/price-scheduler.mjs'
 import { createItemIconCache } from '../src/item-icon-cache.mjs'
@@ -96,6 +96,9 @@ let hotkeyStatus = { enabled: true, hotkey: 'Alt+M', registered: false, error: '
 let overlayContext = null
 let lastStatusEnvelope = null
 let overlayClickThroughApplied = false
+let overlayWantVisible = false
+let overlayLogicalSize = { width: DEFAULT_WINDOW_PREFS.overlayBounds.width, height: DEFAULT_WINDOW_PREFS.overlayBounds.height }
+let overlayProgrammaticMove = false
 let trayMenuLabels = []
 let pendingCorruptBackup = null
 let pendingReadError = null
@@ -208,7 +211,17 @@ function applyOverlayWindowPrefs() {
 function saveOverlayBoundsImmediate() {
   if (overlayBoundsTimer) { clearTimeout(overlayBoundsTimer); overlayBoundsTimer = null }
   if (!overlayWin || overlayWin.isDestroyed() || !windowStore) return
-  try { currentPrefs = windowStore.update({ overlayBounds: overlayWin.getBounds() }) } catch {}
+  try {
+    const [x, y] = overlayWin.getPosition()
+    currentPrefs = windowStore.update({
+      overlayBounds: {
+        x,
+        y,
+        width: overlayLogicalSize.width,
+        height: overlayLogicalSize.height,
+      },
+    })
+  } catch {}
 }
 
 function scheduleSaveOverlayBounds() {
@@ -221,6 +234,7 @@ function createOverlayWindow() {
   const displays = screen.getAllDisplays()
   const primaryDisplay = screen.getPrimaryDisplay()
   const bounds = clampWindowBounds(currentPrefs.overlayBounds, displays, primaryDisplay, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
+  overlayLogicalSize = { width: bounds.width, height: bounds.height }
   overlayWin = new BrowserWindow({
     ...bounds, frame: false, resizable: true, movable: true, maximizable: false, minimizable: false,
     fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, show: false,
@@ -228,40 +242,78 @@ function createOverlayWindow() {
     webPreferences: { preload: join(__dirname, 'preload-overlay.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   })
   overlayWin.setMenuBarVisibility(false)
+  // Normalize initial DPI-scaled frameless bounds once so the first drag never jumps or grows.
+  overlayProgrammaticMove = true
+  try { overlayWin.setBounds(bounds) } finally { overlayProgrammaticMove = false }
   applyOverlayWindowPrefs()
   overlayWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   overlayWin.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isTrustedWindowUrl(targetUrl, 'overlay')) event.preventDefault()
   })
+  overlayWin.on('will-resize', (_event, newBounds) => {
+    if (overlayProgrammaticMove || !newBounds) return
+    overlayLogicalSize = {
+      width: Math.max(260, Math.round(newBounds.width)),
+      height: Math.max(220, Math.round(newBounds.height)),
+    }
+  })
   overlayWin.on('move', scheduleSaveOverlayBounds)
-  overlayWin.on('resize', scheduleSaveOverlayBounds)
+  overlayWin.on('resize', () => {
+    if (overlayProgrammaticMove) return
+    scheduleSaveOverlayBounds()
+  })
   overlayWin.on('close', (event) => {
-    if (!quitRequested && !forceQuit) { event.preventDefault(); overlayWin.hide(); refreshTrayMenu(); return }
+    if (!quitRequested && !forceQuit) { event.preventDefault(); overlayWantVisible = false; overlayWin.hide(); refreshTrayMenu(); return }
     saveOverlayBoundsImmediate()
   })
-  overlayWin.on('show', () => { refreshTrayMenu(); emitOverlayState() })
-  overlayWin.on('hide', () => { refreshTrayMenu(); emitOverlayState() })
-  overlayWin.on('closed', () => { overlayWin = null; refreshTrayMenu() })
+  overlayWin.on('show', () => { overlayWantVisible = true; refreshTrayMenu(); emitOverlayState() })
+  overlayWin.on('hide', () => { overlayWantVisible = false; refreshTrayMenu(); emitOverlayState() })
+  overlayWin.on('closed', () => { overlayWantVisible = false; overlayWin = null; refreshTrayMenu() })
   void overlayWin.loadURL('app://guide/overlay.html')
   return overlayWin
 }
 
-function showOverlay() {
-  const target = createOverlayWindow()
-  applyOverlayWindowPrefs()
-  if (target.webContents.isLoadingMainFrame()) {
-    target.webContents.once('did-finish-load', () => {
-      if (overlayWin === target && !target.isDestroyed()) { target.showInactive(); refreshTrayMenu(); emitOverlayState() }
-    })
-  } else target.showInactive()
-  refreshTrayMenu()
+function waitForOverlayReady(target) {
+  if (!target || target.isDestroyed() || !target.webContents.isLoadingMainFrame()) return Promise.resolve()
+  return new Promise((resolveReady) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      if (!target.isDestroyed()) {
+        target.webContents.removeListener('did-finish-load', done)
+        target.webContents.removeListener('did-fail-load', done)
+        target.removeListener('closed', done)
+      }
+      resolveReady()
+    }
+    target.webContents.once('did-finish-load', done)
+    target.webContents.once('did-fail-load', done)
+    target.once('closed', done)
+  })
 }
 
-function toggleOverlay() {
-  if (isOverlayVisible()) overlayWin.hide()
-  else showOverlay()
+async function showOverlay() {
+  overlayWantVisible = true
+  const target = createOverlayWindow()
+  applyOverlayWindowPrefs()
+  await waitForOverlayReady(target)
+  if (overlayWantVisible && overlayWin === target && !target.isDestroyed()) {
+    target.showInactive()
+  }
   refreshTrayMenu()
   emitOverlayState()
+}
+
+async function toggleOverlay() {
+  if (isOverlayVisible() || overlayWantVisible) {
+    overlayWantVisible = false
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide()
+    refreshTrayMenu()
+    emitOverlayState()
+    return { ok: true, ...overlayState() }
+  }
+  await showOverlay()
   return { ok: true, ...overlayState() }
 }
 
@@ -276,8 +328,13 @@ function toggleOverlayLock() {
 function resetOverlayBounds() {
   const primary = screen.getPrimaryDisplay()
   const bounds = clampWindowBounds(null, [primary], primary, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
+  overlayLogicalSize = { width: bounds.width, height: bounds.height }
   currentPrefs = windowStore.update({ overlayBounds: bounds, overlayClickThrough: false })
-  if (overlayWin && !overlayWin.isDestroyed()) { overlayWin.setBounds(bounds); applyOverlayWindowPrefs() }
+  if (overlayWin && !overlayWin.isDestroyed()) {
+    overlayProgrammaticMove = true
+    try { overlayWin.setBounds(bounds) } finally { overlayProgrammaticMove = false }
+    applyOverlayWindowPrefs()
+  }
   emitPrefsChanged()
   emitOverlayState()
   refreshTrayMenu()
@@ -418,7 +475,10 @@ function refreshTrayMenu() {
     { label: visible ? '隐藏主窗口' : '显示主窗口', click: () => toggleWindowVisibility() },
     { label: '主窗口置顶', type: 'checkbox', checked: Boolean(currentPrefs?.alwaysOnTop), click: (item) => applyPrefsUpdate({ alwaysOnTop: item.checked }) },
     { type: 'separator' },
-    { label: isOverlayVisible() ? '隐藏悬浮小窗 (Alt+N)' : `显示悬浮小窗 (${currentPrefs?.overlayHotkey || 'Alt+N'})`, click: () => toggleOverlay() },
+    {
+      label: `${isOverlayVisible() ? '隐藏' : '显示'}悬浮小窗 (${currentPrefs?.overlayHotkey || 'Alt+N'})`,
+      click: () => toggleOverlay(),
+    },
     { label: '悬浮小窗鼠标穿透', type: 'checkbox', checked: Boolean(currentPrefs?.overlayClickThrough), click: () => toggleOverlayLock() },
     { label: '重置悬浮小窗位置', click: () => resetOverlayBounds() },
     { type: 'separator' },
@@ -528,7 +588,24 @@ async function init() {
     },
   })
 
-  const scan = monitor({ logs: detected.logs, directories })
+  const logDirectories = logFolders({
+    config: paths.logs,
+    defaultLog: detected.logs,
+    override: detected.logOverride,
+    picker: async (initial) => {
+      if (testHooks?.pickLogFolder) {
+        return (await testHooks.pickLogFolder(initial)) || ''
+      }
+      const res = await dialog.showOpenDialog(win, {
+        title: '选择塔科夫游戏日志目录（或游戏安装目录）',
+        defaultPath: initial || undefined,
+        properties: ['openDirectory'],
+      })
+      return res.canceled || !res.filePaths?.[0] ? '' : res.filePaths[0]
+    },
+  })
+
+  const scan = monitor({ logs: detected.logs, logDirectories, directories })
   const prices = priceFeed({
     bundle: join(webRoot, 'prices.json'),
     cache: paths.prices,
@@ -724,9 +801,10 @@ async function init() {
     const clean = sanitizeOverlayContext(snapshot)
     if (!clean) return { ok: false, error: '悬浮小窗地图数据无效。', ...overlayState() }
     overlayContext = clean
+    overlayWantVisible = true
     const target = createOverlayWindow()
-    if (target.webContents.isLoadingMainFrame()) await new Promise((resolveReady) => target.webContents.once('did-finish-load', resolveReady))
-    if (!target.isDestroyed()) {
+    await waitForOverlayReady(target)
+    if (overlayWantVisible && overlayWin === target && !target.isDestroyed()) {
       target.webContents.send('overlay:snapshot', { ...overlayContext, explicit: true })
       target.showInactive()
     }
@@ -759,6 +837,7 @@ async function init() {
     return { ...result, prefs: currentPrefs }
   })
   handleTrustedOverlay('overlay:hide', () => {
+    overlayWantVisible = false
     if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide()
     return { ok: true }
   })
@@ -766,8 +845,21 @@ async function init() {
   handleTrustedOverlay('overlay:move-by', (_event, payload) => {
     const dx = payload?.dx, dy = payload?.dy
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || !overlayWin || overlayWin.isDestroyed()) return { ok: false }
-    const bounds = overlayWin.getBounds()
-    overlayWin.setPosition(bounds.x + Math.round(Math.max(-500, Math.min(500, dx))), bounds.y + Math.round(Math.max(-500, Math.min(500, dy))))
+    const [x, y] = overlayWin.getPosition()
+    const nextX = x + Math.round(Math.max(-500, Math.min(500, dx)))
+    const nextY = y + Math.round(Math.max(-500, Math.min(500, dy)))
+    // Use setBounds with the locked logical size instead of setPosition to avoid Windows fractional-DPI window growth.
+    overlayProgrammaticMove = true
+    try {
+      overlayWin.setBounds({
+        x: nextX,
+        y: nextY,
+        width: overlayLogicalSize.width,
+        height: overlayLogicalSize.height,
+      })
+    } finally {
+      overlayProgrammaticMove = false
+    }
     return { ok: true }
   })
 
@@ -790,6 +882,19 @@ async function init() {
         return { ok: false, status: err.status, error: err.message }
       }
       return { ok: false, status: 500, error: '无法更新截图目录。' }
+    }
+  })
+
+  handleTrusted('guide:log-folder', async (_event, payload) => {
+    try {
+      const res = await logDirectories.change(payload)
+      if (!res.cancelled) watcher?.reconcile()
+      return { ok: true, ...res }
+    } catch (err) {
+      if (err instanceof FolderError) {
+        return { ok: false, status: err.status, error: err.message }
+      }
+      return { ok: false, status: 500, error: '无法更新游戏日志目录。' }
     }
   })
 
@@ -882,7 +987,7 @@ async function init() {
   const internalDataDirNorm = resolve(resolvedData.dir).toLowerCase()
   const internalDirs = [paths.icons, paths.taskGuides].map((path) => resolve(path).toLowerCase())
   const internalDataFiles = new Set(
-    [paths.state, paths.window, paths.prices, paths.tasks, paths.screenshots].map((p) =>
+    [paths.state, paths.window, paths.prices, paths.tasks, paths.screenshots, paths.logs].map((p) =>
       resolve(p).toLowerCase(),
     ),
   )
@@ -897,7 +1002,8 @@ async function init() {
         name.startsWith('window.json.') ||
         name.startsWith('prices.json.') ||
         name.startsWith('tasks.json.') ||
-        name.startsWith('screenshots.txt.')
+        name.startsWith('screenshots.txt.') ||
+        name.startsWith('logs.txt.')
       ) {
         return true
       }
@@ -1119,6 +1225,7 @@ async function init() {
   if (process.env.TARKOV_GUIDE_DISABLE_WATCH !== '1') {
     watcher = watchHub({
       logs: detected.logs,
+      logDirectories,
       directories,
       onChange: (reason) => {
         void pushStatus(reason)
@@ -1215,6 +1322,7 @@ app.whenReady().then(() => {
   powerMonitor.on('shutdown', () => {
     forceQuit = true
     saveBoundsImmediate()
+    saveOverlayBoundsImmediate()
     try {
       stateStore?.flushSync()
     } catch {}

@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   computeFitView,
+  computeLabelScale,
+  computeMarkerScale,
   computeZoomView,
   ensureTerminalStoryExit,
   exitDisplayName,
@@ -38,6 +40,17 @@ test('map-canvas fit and zoom helpers preserve the view center and clamp scale',
   assert.equal(min.s, fitted.initial * 0.55)
   const max = computeZoomView(fitted, 100, 400, 300)
   assert.equal(max.s, fitted.initial * 9)
+  assert.equal(computeMarkerScale(1), 1)
+  assert.ok(computeMarkerScale(0.55) < 1 && computeMarkerScale(0.55) >= 0.68)
+  assert.ok(computeMarkerScale(2) > 1 && computeMarkerScale(2) < 1.85)
+  assert.equal(computeMarkerScale(9), 1.85)
+  assert.equal(computeMarkerScale(9, true), 1.65)
+  assert.equal(computeLabelScale(1), 1)
+  assert.equal(computeLabelScale(NaN), 1)
+  assert.ok(computeLabelScale(0.55) < 1 && computeLabelScale(0.55) >= 0.78)
+  assert.ok(computeLabelScale(2) > 1 && computeLabelScale(2) < 1.32)
+  assert.equal(computeLabelScale(9), 1.32)
+  assert.equal(computeLabelScale(9, true), 1.25)
 })
 
 test('map-canvas display helpers provide bounded label sizes, position SVG, and terminal story exit', () => {

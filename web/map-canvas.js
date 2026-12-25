@@ -162,6 +162,21 @@ export function computeZoomView(view, rate, cx, cy) {
   }
 }
 
+export function computeMarkerScale(zoomRatio, compact = false) {
+  const ratio = Number.isFinite(zoomRatio) && zoomRatio > 0 ? zoomRatio : 1
+  const min = compact ? 0.65 : 0.68
+  const max = compact ? 1.65 : 1.85
+  const raw = Math.pow(ratio, 0.48)
+  return Math.round(Math.max(min, Math.min(max, raw)) * 1000) / 1000
+}
+
+export function computeLabelScale(zoomRatio, compact = false) {
+  const ratio = Number.isFinite(zoomRatio) && zoomRatio > 0 ? zoomRatio : 1
+  const max = compact ? 1.25 : 1.32
+  const raw = Math.pow(ratio, 0.25)
+  return Math.round(Math.max(0.78, Math.min(max, raw)) * 1000) / 1000
+}
+
 export function drawContours(canvas, width, height) {
   if (!canvas || width <= 0 || height <= 0) return
   canvas.width = width
@@ -321,6 +336,11 @@ export function createMapCanvas({
     const { w, h } = region
     const m = currentMap()
     const { layers, locate, side, focusExit, position, trail, quests } = lastSnapshot
+    const zoomRatio = s / view.initial
+    const markerScale = computeMarkerScale(zoomRatio, compact)
+    const labelScale = computeLabelScale(zoomRatio, compact)
+    markersEl.style.setProperty('--marker-scale', String(markerScale))
+    markersEl.style.setProperty('--label-scale', String(labelScale))
 
     fieldEl.style.cssText =
       'width:' +
@@ -364,8 +384,8 @@ export function createMapCanvas({
       for (let i = 1; i < pts.length; i++) {
         const ratio = i / segCount
         const opacity = (0.28 + 0.64 * ratio).toFixed(2)
-        const strokeW = ((1.7 + 1.1 * ratio) / s).toFixed(3)
-        const dash = (6 / s).toFixed(3) + ' ' + (4 / s).toFixed(3)
+        const strokeW = (((1.7 + 1.1 * ratio) * markerScale) / s).toFixed(3)
+        const dash = ((6 * markerScale) / s).toFixed(3) + ' ' + ((4 * markerScale) / s).toFixed(3)
         const [x1, y1] = pts[i - 1]
         const [x2, y2] = pts[i]
         svg +=
@@ -395,13 +415,13 @@ export function createMapCanvas({
           '" cy="' +
           py +
           '" r="' +
-          (3.6 / s).toFixed(3) +
+          ((3.6 * markerScale) / s).toFixed(3) +
           '" fill="#5cb8ff" fill-opacity="' +
           opacity +
           '" stroke="#0e1921" stroke-opacity="' +
           opacity +
           '" stroke-width="' +
-          (1.3 / s).toFixed(3) +
+          ((1.3 * markerScale) / s).toFixed(3) +
           '"/>'
       }
     }
@@ -454,7 +474,7 @@ export function createMapCanvas({
     function markIcon(at, body, action, cls, title, info, extra = {}) {
       const [a, b] = screen(at)
       if (a < -60 || a > viewW + 60 || b < -50 || b > viewH + 50) return
-      occupied.push([a, b, extra.hw || 15, extra.hh || 15])
+      occupied.push([a, b, (extra.hw || 15) * markerScale, (extra.hh || 15) * markerScale])
       pushMark({ at, a, b, body, action, cls, title, info, sub: extra.sub, attrs: extra.attrs, quest: extra.quest })
     }
 
@@ -480,8 +500,8 @@ export function createMapCanvas({
         position.name,
         desc,
         {
-          hw: 18,
-          hh: 18,
+          hw: 14,
+          hh: 14,
           sub,
           attrs,
         },
@@ -499,22 +519,22 @@ export function createMapCanvas({
           if (i !== target && (!layers.exits || (e.side !== 'shared' && e.side !== side))) return
           const [a, b] = screen(e.at)
           if (a < -60 || a > viewW + 60 || b < -50 || b > viewH + 50) return
-          if (i !== target && seen.some((pt) => Math.hypot(a - pt[0], b - pt[1]) < 25)) return
+          if (i !== target && seen.some((pt) => Math.hypot(a - pt[0], b - pt[1]) < 25 * markerScale)) return
           seen.push([a, b])
           const selected = i === target
           const special = SPECIAL_EXIT_RE.test(e.note)
           let text = exitDisplayName(e)
           if (text.length > 15) text = text.replace('地下室楼梯', '地下室')
-          const half = 8 + text.length * (compact ? 5.1 : 5.8)
+          const half = (8 + text.length * (compact ? 5.1 : 5.8)) * markerScale
           const align = a < 95 ? 'L' : a > viewW - 110 ? 'R' : ''
           const alignCls = align ? 'align' + align + ' ' : ''
-          const labelX = align === 'L' ? a - 14 + half : align === 'R' ? a + 14 - half : a
-          occupied.push([a, b, selected ? 18 : 14, selected ? 18 : 14])
+          const labelX = align === 'L' ? a - 14 * markerScale + half : align === 'R' ? a + 14 * markerScale - half : a
+          occupied.push([a, b, (selected ? 18 : 14) * markerScale, (selected ? 18 : 14) * markerScale])
           const entry = { e, i, a, b, selected, special, text, half, alignCls, labelX }
           if (selected) {
             const above = b > viewH - 90 || b < viewH * 0.45
-            const labelY = b + (above ? -34 : 34)
-            occupied.push([labelX, labelY, half, 12])
+            const labelY = b + (above ? -34 : 34) * markerScale
+            occupied.push([labelX, labelY, half, 12 * markerScale])
             pushMark({
               at: e.at,
               a,
@@ -570,7 +590,6 @@ export function createMapCanvas({
     }
 
     const curFloor = floors()[floor]
-    const zoomRatio = s / view.initial
     const floorLandmarks = layers.labels
       ? getMapLandmarks(locations, key).filter((l) => !l.floors || l.floors.includes(curFloor))
       : []
@@ -578,9 +597,11 @@ export function createMapCanvas({
     const placeLandmark = (l, offsets) => {
       const [a, b] = screen(l.at)
       if (a < -60 || a > viewW + 60 || b < -50 || b > viewH + 50) return
-      const [hw, hh] = labelHalfSize(l.name, l.tier, compact)
+      const [rawHw, rawHh] = labelHalfSize(l.name, l.tier, compact)
+      const hw = rawHw * labelScale
+      const hh = rawHh * labelScale
       for (const dy of offsets) {
-        const py = b + dy
+        const py = b + dy * labelScale
         if (py < 12 || py > viewH - 12) continue
         if (collides(a, py, hw, hh)) continue
         occupied.push([a, py, hw, hh])
@@ -605,7 +626,7 @@ export function createMapCanvas({
 
     // 1. Place Tier-1 primary buildings BEFORE non-selected extract text pills so key buildings stay visible.
     for (const l of floorLandmarks) {
-      if (l.tier === 1) placeLandmark(l, [0, -18, 18, -32, 32])
+      if (l.tier === 1) placeLandmark(l, [0, -10, 10, -20, 20, -32, 32])
     }
     // 2. Place non-selected extract markers & labels, flipping above/below to dodge Tier-1 building names.
     for (const { e, i, a, b, special, text, half, alignCls, labelX } of visibleExits) {
@@ -614,12 +635,12 @@ export function createMapCanvas({
       let above = preferAbove
       let hide = true
       for (const tryAbove of order) {
-        const labelY = b + (tryAbove ? -30 : 30)
+        const labelY = b + (tryAbove ? -30 : 30) * markerScale
         if (labelY < 16 || labelY > viewH - 16) continue
-        if (!collides(labelX, labelY, half, 11)) {
+        if (!collides(labelX, labelY, half, 11 * markerScale)) {
           above = tryAbove
           hide = false
-          occupied.push([labelX, labelY, half, 11])
+          occupied.push([labelX, labelY, half, 11 * markerScale])
           break
         }
       }
@@ -646,7 +667,7 @@ export function createMapCanvas({
     const showTier3 = zoomRatio >= 1.15
     if (showTier2) {
       for (const l of floorLandmarks) {
-        if (l.tier === 2) placeLandmark(l, [0, -15, 15])
+        if (l.tier === 2) placeLandmark(l, [0, -15, 15, -26, 26])
       }
     }
     if (showTier3) {

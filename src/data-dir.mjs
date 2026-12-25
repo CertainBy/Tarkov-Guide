@@ -66,7 +66,7 @@ export function migrateLegacyDataDir({ targetDir, appDataDir, source, legacyDir,
 
   // Commit state last so an interrupted migration can resume without replacing existing files.
   const files = []
-  for (const name of ['window.json', 'screenshots.txt', 'prices.json', 'tasks.json', 'state.json']) {
+  for (const name of ['window.json', 'screenshots.txt', 'logs.txt', 'prices.json', 'tasks.json', 'state.json']) {
     const src = join(from, name)
     const dest = join(to, name)
     if (lstatSync(dest, { throwIfNoEntry: false }) || !lstatSync(src, { throwIfNoEntry: false })?.isFile()) continue
@@ -84,6 +84,7 @@ export function dataPaths(dir) {
     dir,
     state: join(dir, 'state.json'),
     screenshots: join(dir, 'screenshots.txt'),
+    logs: join(dir, 'logs.txt'),
     prices: join(dir, 'prices.json'),
     tasks: join(dir, 'tasks.json'),
     window: join(dir, 'window.json'),

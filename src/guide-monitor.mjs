@@ -1,20 +1,159 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { mapKey } from '../web/core.js'
 
 const run = promisify(execFile)
 
+function isReadableDir(path) {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function hasSessionLogs(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory() && /^log_/i.test(entry.name))
+  } catch {
+    return false
+  }
+}
+
+function isReadableFile(path) {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+export function resolveLogFolderPath(
+  inputPath,
+  { isDir = isReadableDir, isFile = isReadableFile, hasLogs = hasSessionLogs } = {},
+) {
+  const base = resolve(inputPath)
+  if (hasLogs(base)) return { path: base, autoResolved: false, pendingCreation: false }
+  const subCandidates = [join(base, 'build', 'Logs'), join(base, 'Logs')]
+  for (const candidate of subCandidates) {
+    if (isDir(candidate) && hasLogs(candidate)) return { path: candidate, autoResolved: true, pendingCreation: false }
+  }
+  for (const candidate of subCandidates) {
+    if (isDir(candidate)) return { path: candidate, autoResolved: true, pendingCreation: false }
+  }
+  if (isFile(join(base, 'build', 'EscapeFromTarkov.exe'))) {
+    return { path: join(base, 'build', 'Logs'), autoResolved: true, pendingCreation: true }
+  }
+  if (isFile(join(base, 'EscapeFromTarkov.exe'))) {
+    return { path: join(base, 'Logs'), autoResolved: true, pendingCreation: true }
+  }
+  return { path: base, autoResolved: false, pendingCreation: false }
+}
+
+export function parseSteamLibraryFolders(vdfText) {
+  if (typeof vdfText !== 'string') return []
+  const out = []
+  for (const match of vdfText.matchAll(/"path"\s+"([^"]+)"/gi)) {
+    const raw = match[1].replace(/\\\\/g, '\\').trim()
+    if (raw) out.push(raw)
+  }
+  return out
+}
+
+export function resolveLogCandidates({
+  envLogs = '',
+  registryGameDirs = [],
+  bsgRootDir = '',
+  steamLibraries = [],
+  fallbackDirs = ['C:/Battlestate Games/EFT', 'C:/Battlestate Games/Escape from Tarkov'],
+  isDir = isReadableDir,
+  hasLogs = hasSessionLogs,
+} = {}) {
+  if (envLogs && typeof envLogs === 'string' && envLogs.trim()) {
+    return resolveLogFolderPath(envLogs.trim(), { isDir, hasLogs }).path
+  }
+  const roots = [
+    ...registryGameDirs,
+    bsgRootDir,
+    ...steamLibraries.map((lib) => join(lib, 'steamapps', 'common', 'Escape from Tarkov')),
+    ...fallbackDirs,
+  ].filter((v) => typeof v === 'string' && v.trim())
+
+  const candidates = []
+  const seen = new Set()
+  const push = (dir) => {
+    const normalized = resolve(dir)
+    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+    if (seen.has(key)) return
+    seen.add(key)
+    candidates.push(normalized)
+  }
+
+  for (const root of roots) {
+    const trimmed = root.trim()
+    if (/[\\/]logs$/i.test(trimmed)) {
+      push(trimmed)
+    } else {
+      push(join(trimmed, 'build', 'Logs'))
+      push(join(trimmed, 'Logs'))
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (isDir(candidate) && hasLogs(candidate)) return candidate
+  }
+  for (const candidate of candidates) {
+    if (isDir(candidate)) return candidate
+  }
+  return join(registryGameDirs[0] || bsgRootDir || 'C:/Battlestate Games/EFT', 'Logs')
+}
+
+function readBsgLauncherRootDir() {
+  const appData = process.env.APPDATA
+  if (!appData) return ''
+  const settingsPath = join(appData, 'Battlestate Games', 'BsgLauncher', 'settings')
+  try {
+    const parsed = JSON.parse(readFileSync(settingsPath, 'utf8'))
+    return typeof parsed?.gameRootDir === 'string' ? parsed.gameRootDir.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+function readSteamLibraries(steamPath) {
+  const roots = [steamPath, 'C:/Program Files (x86)/Steam', 'C:/Program Files/Steam'].filter(Boolean)
+  const libraries = []
+  const seen = new Set()
+  const addLib = (dir) => {
+    const normalized = resolve(dir)
+    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+    if (seen.has(key)) return
+    seen.add(key)
+    libraries.push(normalized)
+  }
+  for (const root of roots) {
+    addLib(root)
+    try {
+      const vdf = readFileSync(join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8')
+      for (const lib of parseSteamLibraryFolders(vdf)) addLib(lib)
+    } catch {}
+  }
+  return libraries
+}
+
 export async function detectGameFoldersAsync() {
   let defaults = {}
   if (process.platform === 'win32') {
     const script = String.raw`
       [Console]::OutputEncoding = [Text.Encoding]::UTF8
-      $game = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -eq 'Escape from Tarkov' } | Select-Object -First 1
-      @{game=$game.InstallLocation;docs=[Environment]::GetFolderPath('MyDocuments')} | ConvertTo-Json -Compress
+      $games = @(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -like 'Escape from Tarkov*' -and $_.DisplayName -notmatch 'Launcher|Arena' -and $_.InstallLocation } |
+        ForEach-Object { $_.InstallLocation })
+      $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+      @{games=$games;steam=$steam;docs=[Environment]::GetFolderPath('MyDocuments')} | ConvertTo-Json -Compress
     `
     try {
       const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -25,7 +164,21 @@ export async function detectGameFoldersAsync() {
       defaults = JSON.parse(stdout.replace(/^\uFEFF/, '')) || {}
     } catch {}
   }
-  const logs = process.env.EFT_LOGS || join(defaults.game || 'C:/Battlestate Games/EFT', 'Logs')
+  const registryGameDirs = Array.isArray(defaults.games)
+    ? defaults.games
+    : typeof defaults.games === 'string' && defaults.games
+      ? [defaults.games]
+      : []
+  const bsgRootDir = process.platform === 'win32' ? readBsgLauncherRootDir() : ''
+  const steamLibraries = process.platform === 'win32' ? readSteamLibraries(defaults.steam) : []
+  const logOverride = process.env.EFT_LOGS ? resolveLogFolderPath(process.env.EFT_LOGS).path : undefined
+  const logs =
+    logOverride ||
+    resolveLogCandidates({
+      registryGameDirs,
+      bsgRootDir,
+      steamLibraries,
+    })
   const docs = [
     defaults.docs,
     join(homedir(), 'Documents'),
@@ -33,6 +186,7 @@ export async function detectGameFoldersAsync() {
   ]
   return {
     logs,
+    logOverride,
     defaults: docs.filter(Boolean).map((d) => join(d, 'Escape from Tarkov', 'Screenshots')),
     override: process.env.EFT_SHOTS || undefined,
   }
@@ -131,7 +285,7 @@ export function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) 
         return
       }
       for (const entry of entries) {
-        // ShareX groups screenshots by month. Do not descend into unrelated folders or links.
+        // Some screenshot tools group screenshots by month (YYYY-MM). Do not descend into unrelated folders or links.
         if (dir === path && entry.isDirectory() && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(entry.name)) {
           visit(join(dir, entry.name))
           continue
@@ -160,15 +314,17 @@ export function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) 
   })
   return { shot: recent.at(-1) || null, shots: recent, shotFolders }
 }
-export function monitor({ logs, shots, directories }) {
+export function monitor({ logs, logDirectories, shots, directories }) {
   const cache = new Map()
   return () => {
+    const selectedLogs = logDirectories?.current()
+    const activeLogs = selectedLogs?.logs || logs
     const tasks = {},
       raids = []
     let count = 0,
       unreadable = 0,
       mode
-    for (const folder of files(logs, /^log_/i)) {
+    for (const folder of files(activeLogs, /^log_/i)) {
       const app = files(folder, / application(?:_\d+)?\.log$/i)
       const notes = files(folder, / (?:push-)?notifications(?:_\d+)?\.log$/i)
       try {
@@ -210,7 +366,9 @@ export function monitor({ logs, shots, directories }) {
       raid,
       shot,
       shots: raidShots,
-      logsFound: existsSync(logs),
+      logsFound: existsSync(activeLogs),
+      logPath: activeLogs,
+      logConfig: selectedLogs?.logConfig,
       shotsFound: shotFolders.some((f) => f.state !== 'missing' && f.state !== 'unreadable'),
       shotFolders,
       shotConfig: selected?.shotConfig,

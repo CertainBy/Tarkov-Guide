@@ -113,13 +113,14 @@ dialog.reference {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  scroll-padding-block: 14px;
 }
 #refList {
   flex: 1;
 }
 #refDetail {
   border-left: 1px solid var(--line);
-  background: #161d1f;
+  background: var(--panel);
   padding: var(--padding);
   overflow-wrap: anywhere;
 }
@@ -135,9 +136,12 @@ dialog.reference {
   grid-template-columns: minmax(0, 1fr) repeat(3, minmax(82px, 15%));
 }
 .ref-columns {
-  background: #222b2d;
-  color: #b2bebe;
-  font-size: 13px;
+  background: #1f282b;
+  color: #b7c5c5;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  border-bottom: 1px solid var(--line);
   padding-right: calc(var(--padding) + 9px);
 }
 .ref-columns > :first-child,
@@ -158,11 +162,11 @@ dialog.reference {
   font-size: 14px;
 }
 .ref-row:hover {
-  background: #222c2e;
+  background: #1f2a2d;
 }
 .ref-row[aria-pressed='true'] {
   box-shadow: inset 3px 0 var(--gold);
-  background: #353327;
+  background: #302d21;
 }
 .ref-row[aria-pressed='true'] .item-copy strong {
   color: var(--gold);
@@ -214,9 +218,10 @@ dialog.reference {
 .estimate {
   color: var(--gold);
   margin: 16px 0 8px;
-  padding: 12px 15px;
-  border: 1px solid #55492c;
-  background: #302e22;
+  padding: 13px 16px;
+  border: 1px solid var(--gold-border);
+  background: linear-gradient(180deg, #322e20 0%, #27251b 100%);
+  box-shadow: inset 0 1px 0 #f3c65e24;
   border-radius: 8px;
   font-size: 14px;
 }

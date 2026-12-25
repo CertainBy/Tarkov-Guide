@@ -7,6 +7,7 @@ const api = Object.freeze({
   getStatus: () => ipcRenderer.invoke('guide:status'),
   markInitialTaskSync: () => ipcRenderer.invoke('guide:mark-initial-task-sync'),
   changeScreenshotFolder: (payload) => ipcRenderer.invoke('guide:screenshot-folder', payload),
+  changeLogFolder: (payload) => ipcRenderer.invoke('guide:log-folder', payload),
   getPrices: () => ipcRenderer.invoke('guide:prices-get'),
   getPriceStatus: () => ipcRenderer.invoke('guide:prices-status'),
   updatePrices: () => ipcRenderer.invoke('guide:prices-update'),

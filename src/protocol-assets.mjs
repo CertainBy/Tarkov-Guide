@@ -1,15 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { isAllowedRemoteGuideUrl } from '../web/task-guides.js'
 
 export const CSP_HEADER =
   "default-src 'self'; img-src 'self' blob: data: https://static.wikia.nocookie.net; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
 
-export function isAllowedRemoteGuideUrl(urlString) {
-  if (typeof urlString !== 'string' || /[\0-\x1f\x7f-\x9f\\]/.test(urlString) || !URL.canParse(urlString)) return false
-  const url = new URL(urlString)
-  return url.protocol === 'https:' && url.hostname === 'static.wikia.nocookie.net' &&
-    !url.port && !url.username && !url.password && url.pathname.length > 1
-}
+export { isAllowedRemoteGuideUrl }
 
 export const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',

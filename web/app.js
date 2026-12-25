@@ -1,7 +1,7 @@
 import { locations } from './landmarks.js'
 import { deriveGuideImageUrl, guideImageFallbackUrl, collectTaskDetailGuides, matchTaskGuide, normalizeTaskGuidesIndex } from './task-guides.js'
 import { referenceView } from './reference-view.js'
-import { folderControls } from './folder-controls.js'
+import { folderControls, logFolderControls } from './folder-controls.js'
 import {
   FLOOR_NAMES,
   SELF_LEGEND_SVG,
@@ -276,6 +276,7 @@ let focusExit = -1,
   returnTo = ''
 const current = () => maps[key]
 const folders = folderControls({ $, btn, icon, esc, sync, bridge })
+const logFoldersUi = logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridge })
 const reference = referenceView({
   $,
   json,
@@ -493,6 +494,13 @@ function topbar() {
   updateOverlayButton()
   updatePinButton()
   $('status').classList.toggle('unsaved', Boolean(saveError))
+  $('status').title = saveError
+    ? '本地存档保存失败，点击查看设置并导出备份'
+    : result?.count
+      ? '本机 PvE 日志已连接，点击管理日志与同步设置'
+      : result?.logsFound
+        ? '已找到日志目录，等待 PvE 战局记录；点击管理设置'
+        : '未找到游戏日志目录，点击前往设置手动选择'
   $('status').innerHTML = saveError
     ? '<i class="led warn"></i>存档未保存'
     : '<i class="led ' +
@@ -528,11 +536,12 @@ function left() {
     icon('chevron-down', 15) +
     '</span>'
   const local = visibleGoals().filter((t) => onMap(t) || pinned(t))
+  const goalBadge = local.length ? '<span class="tab-count">' + local.length + '</span>' : ''
   $('tabs').innerHTML = [
-    ['exits', 'log-out', '撤离点'],
-    ['goals', 'flag', '本局任务'],
+    ['exits', 'log-out', '撤离点', ''],
+    ['goals', 'flag', '本局任务', goalBadge],
   ]
-    .map(([k, i, s]) => btn('tab:' + k, icon(i, 16) + s, tab === k ? 'active' : ''))
+    .map(([k, i, s, extra]) => btn('tab:' + k, icon(i, 16) + '<span>' + s + '</span>' + extra, tab === k ? 'active' : ''))
     .join('')
   const panel = $('panel'),
     act = $('action')
@@ -1171,12 +1180,15 @@ function updateShotDialog() {
 function locateDialog() {
   modal(
     '截图定位',
-    '<p>进战局后按游戏内的「截图」键，向导在截图落盘后立即刷新位置（并保留每 5 秒兜底检查）。蓝点标记拍照位置，含视角数据时指向当前朝向，移动后再截一张可更新轨迹。</p>' +
+    '<p>进战局后按塔科夫的截图键，截图生成后位置会立刻更新，每 5 秒兜底检查一次。蓝点标出拍照点，带视角数据时尖角指向朝向，移动后再截一张就能接上轨迹。</p>' +
       '<div class="shot-info"><div class="shot-title">' +
       icon('locate-fixed') +
       '<strong id="shotStatus" role="status"></strong></div><div id="shotFolders"></div></div>' +
       folders.html +
-      '<p class="muted">选择游戏原图所在的文件夹。普通 ShareX 截图通常没有坐标，向导也会检查游戏默认目录。</p>' +
+      '<p class="muted">选择游戏原图所在的文件夹。第三方工具或系统自带截图通常没有坐标，向导也会检查游戏默认目录。</p>' +
+      '<p class="muted">此处仅用于配置截图定位目录；如需设置游戏任务/战局日志目录，请前往 ' +
+      btn('settings', '同步与设置 ' + icon('arrow-right', 14), 'textlink') +
+      '</p>' +
       '<h3>定位显示与联动</h3><div id="locateOpts"></div>' +
       '<label for="shot">手动定位</label><input id="shot" placeholder="粘贴游戏截图原文件名或 X, Y, Z" aria-label="截图文件名或坐标"><div class="formactions">' +
       btn('landmarks', '选择地标', 'secondary') +
@@ -1299,6 +1311,7 @@ function updateTaskManualSyncBar() {
   }
 }
 function updateSettingsSyncSection() {
+  logFoldersUi.update(result)
   const logStatusEl = $('settingsTaskLogStatus')
   if (logStatusEl) {
     const info = taskLogBusy
@@ -1889,7 +1902,7 @@ function startHotkeyCapture(slot = 'main') {
 function renderUpdateStatus() {
   if (updateState.busy) return '<span class="muted">正在查询 GitHub Releases…</span>'
   const r = updateState.result
-  if (!r) return '<span class="muted">离线模式默认不自动联网，仅点击时查询新版本。</span>'
+  if (!r) return '<span class="muted">平时不会静默联网，只有点这里才检查新版本。</span>'
   if (r.status === 'update-available') {
     return (
       '<span class="green">发现新版本 v' +
@@ -1918,22 +1931,12 @@ function settings() {
   const ovOpacityPct = Math.round(Math.max(0.5, Math.min(1, Number(desktopPrefs.overlayOpacity) || 0.9)) * 100)
   modal(
     '同步与设置',
-    '<h3>本机 PvE 日志</h3><div class="tip">' +
-      icon('database') +
-      '<span>' +
-      (result
-        ? (result.logsFound
-            ? '已找到日志目录，含 ' + result.count + ' 组 PvE 记录。'
-            : '没有找到游戏日志目录。') +
-          (result.unreadable ? ' 有 ' + result.unreadable + ' 组无法读取。' : '')
-        : '正在读取本机日志状态…') +
-      (last
-        ? '<br>最近战局　' + esc(maps[mapKey(last.key)]?.name || last.key) + ' · ' + last.stamp.slice(0, 16)
-        : '') +
-      '<br>' +
+    '<h3>本机 PvE 日志</h3>' +
+      logFoldersUi.html +
+      '<p class="muted">支持直接选择游戏根目录（会自动识别其中的 Logs 或 build\\Logs）。' +
       btn('position', '截图文件夹与定位设置 ' + icon('arrow-right', 14), 'textlink') +
-      '</span></div>' +
-      '<p>实时监听本机游戏日志与截图目录变化（并保留每 5 秒兜底检查），按模式和时间识别接取、完成和失败。旧日志可能不完整。手动修正会保留，直到游戏写入更新的任务状态。</p>' +
+      '</p>' +
+      '<p>监听本机游戏日志和截图目录变化，每 5 秒兜底扫描一次，按 PvE 模式和时间识别任务接取、完成和失败。手动改过的状态会保留，直到游戏写入更新的事件。</p>' +
       btn(
         'follow',
         '<span>新战局开始时自动切换 PvE 地图</span>' + icon(state.follow ? 'square-check' : 'square', 19),
@@ -1941,7 +1944,7 @@ function settings() {
       ) +
       btn(
         'pref:taskLogAutoRefresh',
-        '<div><strong>自动同步本机任务进度</strong><small>关闭后仅启动同步一次，运行期间点「刷新进度」手动同步；不影响战局切图与截图定位</small></div>' +
+        '<div><strong>自动同步本机任务进度</strong><small>关闭后只在启动时同步一次，中途点「刷新进度」手动同步；战局切图和截图定位不受影响</small></div>' +
           icon(desktopPrefs.taskLogAutoRefresh !== false ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.taskLogAutoRefresh !== false ? 'on' : ''),
       ) +
@@ -1975,7 +1978,7 @@ function settings() {
       '</div></div>' +
       btn(
         'pref:taskCatalogAutoUpdate',
-        '<div><strong>启动时自动检查更新任务资料</strong><small>默认关闭；开启后启动时距上次成功更新满 24 小时才联网更新</small></div>' +
+        '<div><strong>启动时自动检查更新任务资料</strong><small>默认关闭。开启后，启动时距离上次更新满 24 小时才会联网</small></div>' +
           icon(desktopPrefs.taskCatalogAutoUpdate ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.taskCatalogAutoUpdate ? 'on' : ''),
       ) +
@@ -1994,7 +1997,7 @@ function settings() {
       '</div>' +
       btn(
         'pref:priceAutoRefresh',
-        '<div><strong>自动更新 PvE 物品报价</strong><small>默认开启；启动时异步刷新一次，每 2 小时及系统休眠唤醒到期后自动刷新，失败保留缓存</small></div>' +
+        '<div><strong>自动更新 PvE 物品报价</strong><small>默认开启。启动时后台刷一次，之后每 2 小时或休眠唤醒到期补刷；失败时保留本地缓存</small></div>' +
           icon(desktopPrefs.priceAutoRefresh !== false ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.priceAutoRefresh !== false ? 'on' : ''),
       ) +
@@ -2031,16 +2034,16 @@ function settings() {
       '</p>' +
       '<h3>独立悬浮地图小窗</h3>' +
       '<div class="update-row"><div><strong>纯看图置顶悬浮窗</strong><small>' +
-      (overlayVisible ? '当前已显示（可拖动/缩放，不抢游戏焦点）' : '当前已隐藏，可按 ' + esc(desktopPrefs.overlayHotkey || 'Alt+N') + ' 或点击右侧打开') +
+      (overlayVisible ? '当前已显示，可自由拖动和缩放，不抢游戏焦点' : '当前已隐藏，按 ' + esc(desktopPrefs.overlayHotkey || 'Alt+N') + ' 或点右侧即可打开') +
       '</small></div><div class="update-actions">' +
       btn(
         'toggle-overlay',
         icon('picture-in-picture-2', 15) + (overlayVisible ? '隐藏小窗' : '打开小窗'),
         'secondary',
       ) +
-      btn('reset-overlay-bounds', '重置位置', 'textlink', '将悬浮小窗恢复至主屏默认位置并解锁穿透') +
+      btn('reset-overlay-bounds', '重置位置', 'textlink', '将悬浮小窗放回主屏默认位置并解锁穿透') +
       '</div></div>' +
-      '<div class="opacity-row"><label for="settingsOverlayOpacity"><strong>悬浮窗透明度</strong><small>支持 50%–100%，默认 90%</small></label>' +
+      '<div class="opacity-row"><label for="settingsOverlayOpacity"><strong>悬浮窗透明度</strong><small>50%–100%，默认 90%</small></label>' +
       '<div class="opacity-control"><input id="settingsOverlayOpacity" type="range" min="50" max="100" step="5" value="' +
       ovOpacityPct +
       '" aria-label="悬浮窗透明度"><output id="settingsOverlayOpacityVal">' +
@@ -2048,15 +2051,15 @@ function settings() {
       '%</output></div></div>' +
       btn(
         'pref:overlayFollowRaid',
-        '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>开局自动切图并跟随实时截图定位；随时也可从主窗点击「发到小窗」手动推送</small></div>' +
+        '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>新战局自动切图并同步截图定位；也可以随时在主窗点「发到小窗」手动推送</small></div>' +
           icon(desktopPrefs.overlayFollowRaid !== false ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.overlayFollowRaid !== false ? 'on' : ''),
       ) +
       btn(
         'pref:overlayClickThrough',
-        '<div><strong>鼠标穿透（锁死不挡操作）</strong><small>开启后点击直接穿透到游戏；可随时按 ' +
+        '<div><strong>鼠标穿透</strong><small>开启后点击直接穿过小窗落到游戏里；按 ' +
           esc(desktopPrefs.overlayLockHotkey || 'Alt+L') +
-          ' 或托盘右键解除</small></div>' +
+          ' 或右键托盘图标即可解锁</small></div>' +
           icon(desktopPrefs.overlayClickThrough ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.overlayClickThrough ? 'on' : ''),
       ) +
@@ -2096,17 +2099,17 @@ function settings() {
       '</p></div>' +
       '<h3>本地存档与数据目录</h3>' +
       (boot?.readError
-        ? '<div class="warn-banner" role="alert">检测到 state.json 读取受限（' +
+        ? '<div class="warn-banner" role="alert">读取 state.json 失败（' +
           esc(boot.readError) +
-          '），已阻止自动覆写以保护原存档。解除锁定或权限问题后可重新读取，或导入备份覆盖。<div class="warn-actions">' +
+          '），已暂停自动保存以免覆盖原档。解除文件占用或权限问题后可重新读取，或导入备份覆盖。<div class="warn-actions">' +
           btn('reload-state', '重新读取存档', 'textlink') +
           btn('open-data-dir', '打开数据文件夹', 'textlink') +
           '</div></div>'
         : '') +
       (!boot?.readError && saveError
-        ? '<div class="warn-banner" id="saveErrorBanner" role="alert">本地存档尚未保存（' +
+        ? '<div class="warn-banner" id="saveErrorBanner" role="alert">本次修改尚未写入硬盘（' +
           esc(saveError) +
-          '）。建议先导出备份或检查磁盘权限后重试。<div class="warn-actions">' +
+          '）。建议先导出一份备份，或检查目录权限后重试。<div class="warn-actions">' +
           btn('retry-save', '重试保存', 'textlink') +
           btn('export', '立即导出备份', 'textlink') +
           '</div></div>'
@@ -2118,7 +2121,7 @@ function settings() {
       '</code></div>' +
       btn('open-data-dir', icon('folder-open', 16) + '打开数据文件夹', 'secondary') +
       '</div>' +
-      '<p>进度自动保存在本机数据目录的 state.json（100% 兼容旧网页导出的第 1 版 JSON 备份）。' +
+      '<p>进度自动保存在本机 state.json，兼容旧网页版导出的第 1 版 JSON 备份。' +
       (typeof state.since === 'string' && state.since
         ? '只同步 ' + esc(state.since.slice(0, 16)) + ' 后的新记录。'
         : '默认读取所有可用 PvE 历史。') +
@@ -2218,6 +2221,7 @@ function dispatch(a, triggerEl = null) {
   }
   if (!lightbox.open && !(cmd === 'pref' && id === 'onlineTaskGuides')) hideBubble()
   if (cmd === 'folder') return folders.action(id)
+  if (cmd === 'logfolder') return logFoldersUi.action(id)
   if (cmd === 'ref') return reference.action(...a.split(':').slice(1))
   switch (cmd) {
     case 'hide':
@@ -2306,7 +2310,7 @@ function dispatch(a, triggerEl = null) {
       const v = parseShotDetail($('shot').value)
       if (!v) {
         $('shotHint').textContent =
-          '未识别到坐标。请粘贴游戏截图的原文件名，或填写 X, Y, Z。普通 ShareX 截图无法定位。'
+          '未识别到坐标。请粘贴游戏截图的原文件名，或填写 X, Y, Z。第三方工具或系统自带截图无法定位。'
         break
       }
       dlg.close()
@@ -2532,7 +2536,7 @@ function dispatch(a, triggerEl = null) {
         if (typeof res?.visible === 'boolean') overlayVisible = res.visible
         updateOverlayButton()
         if (dlg.open && $('desktopPrefsBox')) settings()
-        toast(overlayVisible ? '已打开独立悬浮地图小窗' : '已隐藏悬浮地图小窗')
+        toast(overlayVisible ? '已打开悬浮地图小窗' : '已隐藏悬浮地图小窗')
       })()
       break
     case 'send-overlay':
@@ -2553,7 +2557,7 @@ function dispatch(a, triggerEl = null) {
         const res = await bridge.resetOverlayBounds?.()
         if (res?.prefs) desktopPrefs = Object.assign({}, desktopPrefs, res.prefs)
         if (dlg.open && $('desktopPrefsBox')) settings()
-        toast('已重置悬浮小窗位置并解锁穿透')
+        toast('悬浮小窗已回到默认位置并解锁穿透')
       })()
       break
     case 'toggle-pin':

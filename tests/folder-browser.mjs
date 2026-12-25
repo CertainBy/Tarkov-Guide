@@ -7,7 +7,7 @@ import { localStamp } from '../web/core.js'
 const guide = await launchDesktopGuide({ width: 1280, height: 800 })
 const { root, game, config, page } = guide
 const logs = join(guide.logs, 'log_test')
-const custom = join(root, 'ShareX', 'Screenshots')
+const custom = join(root, 'CustomShots', 'Screenshots')
 const month = join(custom, localStamp().slice(0, 7))
 const other = join(root, '其他截图')
 for (const dir of [logs, month, other, '.work']) mkdirSync(dir, { recursive: true })
@@ -77,8 +77,39 @@ try {
 
   writeFileSync(join(game, '2026-12-20[12-01]_11.4, 21, 9_0.png'), '')
   await page.locator('#shotStatus').filter({ hasText: 'X 11.4' }).waitFor({ timeout: 8500 })
+
+  // Manual game log folder selection in Settings (including auto-resolving Steam build\Logs)
+  await guide.setViewport(1280, 800)
+  const steamGame = join(root, 'SteamGame')
+  const steamLogs = join(steamGame, 'build', 'Logs')
+  const steamSession = join(steamLogs, 'log_steam')
+  mkdirSync(steamSession, { recursive: true })
+  writeFileSync(
+    join(steamSession, 'steam application_000.log'),
+    start +
+      '|application|Session mode: Pve\n' +
+      start +
+      '|application|[Transit] Flag:None, Count:0, Locations:bigmap -> \n',
+  )
+  await click('close')
+  await page.locator('#settings').click()
+  await page.locator('#logStatus').filter({ hasText: '已找到日志目录' }).waitFor()
+  await guide.setPickLogFolder(steamGame)
+  await click('logfolder:pick')
+  await page.locator('#logFolderHint').filter({ hasText: 'Logs 子目录' }).waitFor()
+  await page.locator('#logFolderRow').filter({ hasText: steamLogs }).waitFor()
+  await guide.setPickLogFolder('')
+  await click('logfolder:pick')
+  await page.locator('#logFolderHint').filter({ hasText: '取消' }).waitFor()
+  await click('logfolder:edit')
+  await page.fill('#logFolderPath', join(root, 'no-such-logs'))
+  await click('logfolder:save')
+  await page.locator('#logFolderHint').filter({ hasText: '找不到' }).waitFor()
+  await click('logfolder:reset')
+  await page.locator('#logFolderHint').filter({ hasText: '恢复自动检测' }).waitFor()
+
   assert.deepEqual(errors, [])
-  console.log('Electron 选择目录、取消、手输路径、即时换源、刷新、恢复默认、战局定位通过')
+  console.log('Electron 选择目录、取消、手输路径、即时换源、刷新、恢复默认、战局定位与日志目录选择通过')
 } finally {
   await guide.close()
 }

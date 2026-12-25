@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { watchHub } from '../src/watch-hub.mjs'
-import { screenshotFolders } from '../src/screenshot-folders.mjs'
+import { logFolders, screenshotFolders } from '../src/screenshot-folders.mjs'
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'pve-watch-'))
@@ -231,4 +231,33 @@ test('screenshotFolders 的缺失备用默认截图目录同样纳入祖先监�
   assert.deepEqual(hub.activePaths(), [primary, secondary].sort())
   assert.deepEqual(directories.current().shots, [primary, secondary])
   void expectChange
+})
+
+test('logDirectories 切换日志目录后 reconcile 立即切换到新目录监听并移除旧监听', async (t) => {
+  const { root } = fixture(t)
+  const oldLogs = join(root, 'OldLogs')
+  const newGame = join(root, 'SteamEFT')
+  const newLogs = join(newGame, 'build', 'Logs')
+  const session = join(newLogs, 'log_2026_12_25')
+  mkdirSync(oldLogs, { recursive: true })
+  mkdirSync(session, { recursive: true })
+  const logDirs = logFolders({ config: join(root, 'data', 'logs.txt'), defaultLog: oldLogs })
+  const changes = new EventEmitter()
+  const hub = watchHub({
+    logs: oldLogs,
+    logDirectories: logDirs,
+    onChange: (kind) => changes.emit(kind),
+    shotMs: 20,
+    logMs: 30,
+  })
+  t.after(() => hub.close())
+  hub.reconcile()
+  assert.deepEqual(hub.activePaths(), [oldLogs])
+
+  await logDirs.change({ action: 'save', path: newGame })
+  hub.reconcile()
+  assert.deepEqual(hub.activePaths(), [newLogs, session].sort())
+  const fired = once(changes, 'logs', { signal: AbortSignal.timeout(5000) })
+  writeFileSync(join(session, 'game application.log'), 'Session mode: Pve\n')
+  await fired
 })

@@ -141,7 +141,7 @@ test('remote guide URLs are limited to the exact secure image host', () => {
     'http://static.wikia.nocookie.net/a', 'https://evil.example/a',
     'https://static.wikia.nocookie.net:443/a', 'https://u@static.wikia.nocookie.net/a',
     'https://static.wikia.nocookie.net/', 'https://static.wikia.nocookie.net/a\\b',
-    'https://static.wikia.nocookie.net/a\n',
+    'https://static.wikia.nocookie.net/a\n', 'https://static.wikia.nocookie.net/a\u0085',
   ]) assert.equal(isAllowedRemoteGuideUrl(url), false, url)
 })
 

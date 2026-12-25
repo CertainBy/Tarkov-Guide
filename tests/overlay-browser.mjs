@@ -16,6 +16,8 @@ try {
   await overlay.waitForLoadState('domcontentloaded')
   await overlay.locator('#overlayDrag').waitFor()
   assert.equal(new URL(overlay.url()).pathname, '/overlay.html')
+  await page.waitForFunction(() => document.querySelector('#toggleOverlay')?.getAttribute('aria-pressed') === 'true')
+  assert.match(await page.locator('#toast').innerText(), /已打开悬浮地图小窗/)
 
   const isolation = await overlay.evaluate(() => ({
     overlay: typeof window.tarkovOverlay,
@@ -64,7 +66,7 @@ try {
   }))
   assert.deepEqual(lockState, { applied: true, pref: true })
   await page.evaluate(() => window.tarkovGuide.resetOverlayBounds())
-  await overlay.locator('#ovLockBanner[hidden]').waitFor()
+  await overlay.locator('#ovLockBanner').waitFor({ state: 'hidden' })
   lockState = await electronApp.evaluate(() => ({
     applied: globalThis.__tarkovDesktopApp.getOverlayClickThroughApplied(),
     pref: globalThis.__tarkovDesktopApp.getPrefs().overlayClickThrough,
@@ -73,15 +75,35 @@ try {
 
   const beforeDrag = (await getNativeOverlay()).bounds
   const dragBox = await overlay.locator('#overlayDrag').boundingBox()
-  await overlay.mouse.move(dragBox.x + 35, dragBox.y + 18)
-  await overlay.mouse.down()
-  await overlay.mouse.move(dragBox.x + 105, dragBox.y + 78, { steps: 4 })
-  await overlay.mouse.up()
+  for (let round = 0; round < 3; round++) {
+    await overlay.mouse.move(dragBox.x + 35, dragBox.y + 18)
+    await overlay.mouse.down()
+    await overlay.mouse.move(dragBox.x + 105, dragBox.y + 78, { steps: 10 })
+    await overlay.mouse.up()
+    await overlay.waitForTimeout(80)
+  }
   await overlay.waitForTimeout(350)
   const afterDrag = (await getNativeOverlay()).bounds
   assert.ok(afterDrag.x !== beforeDrag.x || afterDrag.y !== beforeDrag.y, 'frameless drag must move the native overlay window')
+  assert.ok(Math.abs(afterDrag.width - beforeDrag.width) <= 1, `frameless drag must not grow window width (${beforeDrag.width} -> ${afterDrag.width})`)
+  assert.ok(Math.abs(afterDrag.height - beforeDrag.height) <= 1, `frameless drag must not grow window height (${beforeDrag.height} -> ${afterDrag.height})`)
+  const savedAfterDrag = JSON.parse(readFileSync(guide.windowFile, 'utf8')).overlayBounds
+  assert.equal(savedAfterDrag.width, 460, 'persisted overlay width must not drift after dragging')
+  assert.equal(savedAfterDrag.height, 380, 'persisted overlay height must not drift after dragging')
 
+  const baseMarkerScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
+  const baseLabelScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--label-scale')))
   await overlay.locator('[data-ov="zoom-in"]').click()
+  const zoomedMarkerScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
+  const zoomedLabelScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--label-scale')))
+  assert.ok(zoomedMarkerScale > baseMarkerScale, `marker scale should grow on zoom-in (${baseMarkerScale} -> ${zoomedMarkerScale})`)
+  assert.ok(zoomedLabelScale > baseLabelScale, `label scale should grow on zoom-in (${baseLabelScale} -> ${zoomedLabelScale})`)
+  await overlay.locator('[data-ov="zoom-out"]').click()
+  await overlay.locator('[data-ov="zoom-out"]').click()
+  const shrunkMarkerScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
+  const shrunkLabelScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--label-scale')))
+  assert.ok(shrunkMarkerScale < baseMarkerScale, `marker scale should shrink on zoom-out (${baseMarkerScale} -> ${shrunkMarkerScale})`)
+  assert.ok(shrunkLabelScale < baseLabelScale, `label scale should shrink on zoom-out (${baseLabelScale} -> ${shrunkLabelScale})`)
   const zoomed = await overlay.evaluate(() => window.__overlayCanvas?.getView?.())
   assert.ok(!zoomed || zoomed.s > 0, 'zoom-in control remains interactive without taking activation focus')
   const initialName = await overlay.locator('#overlayMapName').innerText()
@@ -116,6 +138,20 @@ try {
   assert.equal(duplicate.ok, false)
   assert.match(duplicate.error, /不能重复/)
 
+  // Alt+L click-through lock banner must appear when locked and vanish completely when unlocked.
+  assert.equal(await overlay.locator('#ovLockBanner').isVisible(), false)
+  await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.toggleOverlayLock())
+  await overlay.locator('#ovLockBanner').waitFor({ state: 'visible' })
+  assert.match(await overlay.locator('#ovLockBanner').innerText(), /Alt\+L/)
+  await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.toggleOverlayLock())
+  await overlay.locator('#ovLockBanner').waitFor({ state: 'hidden' })
+  const bannerAfterUnlock = await overlay.locator('#ovLockBanner').evaluate((el) => ({
+    hidden: el.hidden,
+    display: getComputedStyle(el).display,
+    text: el.textContent,
+  }))
+  assert.deepEqual(bannerAfterUnlock, { hidden: true, display: 'none', text: '' })
+
   const tray = await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.getTrayMenuLabels())
   for (const label of ['主窗口置顶', '悬浮小窗鼠标穿透', '重置悬浮小窗位置', '退出']) assert.ok(tray.includes(label), label)
   assert.ok(tray.some((label) => label.includes('悬浮小窗')))
@@ -145,6 +181,9 @@ try {
   const sendPromise = page.locator('[data-act="send-overlay"]').first()
   await sendPromise.click()
   await overlay.locator('#overlayMapName').filter({ hasText: maps[mapKey].name }).waitFor()
+  await overlay.waitForTimeout(120)
+  const sentScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
+  assert.ok(sentScale > 1, `explicit send-overlay with active position should keep zoomed focus (${sentScale})`)
 
   assert.deepEqual(errors, [])
   assert.deepEqual(guide.pageErrors, [])

@@ -1,16 +1,19 @@
 :root {
   color-scheme: dark;
-  --ov-bg: #0f1517;
-  --ov-bar: #141c1ef2;
-  --ov-surface: #1b2426e8;
-  --ov-line: #364345;
-  --ov-line-strong: #4e6061;
-  --ov-ink: #eaf0ed;
-  --ov-muted: #9aa7a7;
+  --ov-bg: #0c1214;
+  --ov-bar: #121a1df2;
+  --ov-surface: #172124e8;
+  --ov-line: #324042;
+  --ov-line-strong: #4a5e60;
+  --ov-ink: #edf3f0;
+  --ov-muted: #9aa9a9;
   --ov-gold: #f3c65e;
+  --ov-gold-soft: #f3c65e26;
   --ov-mint: #73dfad;
   --ov-blue: #68cbff;
   --ov-danger: #f08370;
+  --ov-shadow: 0 4px 16px #00000066, inset 0 1px 0 #ffffff0d;
+  --ov-ease: cubic-bezier(0.22, 1, 0.36, 1);
   font:
     13px/1.45 'Microsoft YaHei UI',
     'Microsoft YaHei',
@@ -22,6 +25,10 @@
 
 * {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -38,11 +45,15 @@ body {
   flex-direction: column;
   border: 1px solid var(--ov-line-strong);
   border-radius: 6px;
+  box-shadow: inset 0 1px 0 #ffffff12;
+  transition: border-color 160ms var(--ov-ease), box-shadow 160ms var(--ov-ease);
 }
 
 .overlay-body.is-locked {
-  border-color: #f3c65ecc;
-  box-shadow: inset 0 0 0 1px #f3c65e55;
+  border-color: #f3c65ed9;
+  box-shadow:
+    inset 0 0 0 1px #f3c65e55,
+    inset 0 1px 0 #f3c65e33;
 }
 
 .overlay-bar {
@@ -53,7 +64,7 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding: 0 6px 0 10px;
-  background: var(--ov-bar);
+  background: linear-gradient(180deg, #182226f5 0%, var(--ov-bar) 100%);
   border-bottom: 1px solid var(--ov-line);
   user-select: none;
 }
@@ -126,7 +137,7 @@ body {
 .ov-btn {
   border: 1px solid transparent;
   background: transparent;
-  color: #c2cecc;
+  color: #c6d2d0;
   height: 26px;
   min-width: 26px;
   padding: 0 5px;
@@ -138,21 +149,27 @@ body {
   cursor: pointer;
   font: 500 11.5px/1 'Microsoft YaHei UI', system-ui, sans-serif;
   transition:
-    background 0.14s,
-    color 0.14s,
-    border-color 0.14s;
+    background 120ms var(--ov-ease),
+    color 120ms var(--ov-ease),
+    border-color 120ms var(--ov-ease),
+    transform 120ms var(--ov-ease);
 }
 
 .ov-btn:hover {
-  background: #273335;
+  background: #273437;
   color: var(--ov-gold);
-  border-color: #465456;
+  border-color: #4a5b5e;
+}
+
+.ov-btn:active {
+  transform: translateY(1px);
 }
 
 .ov-btn:focus-visible,
 .ov-opacity input:focus-visible {
   outline: 2px solid var(--ov-gold);
   outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--ov-gold-soft);
 }
 
 .ov-btn.is-active {
@@ -185,11 +202,26 @@ body {
 }
 
 .ov-opacity input {
-  width: 54px;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 56px;
   height: 4px;
+  border-radius: 999px;
+  background: #2a373a;
   accent-color: var(--ov-gold);
   cursor: pointer;
   margin: 0;
+}
+
+.ov-opacity input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ov-gold);
+  border: 1.5px solid #131b1d;
+  box-shadow: 0 1px 3px #00000080;
 }
 
 .ov-opacity output {
@@ -265,7 +297,7 @@ body {
 }
 
 .marker {
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--marker-scale, 1));
   position: absolute;
   pointer-events: none;
   white-space: nowrap;
@@ -277,6 +309,7 @@ body {
 }
 
 .marker.label {
+  transform: translate(-50%, -50%) scale(var(--label-scale, 1));
   font-size: 11px;
   color: #f4f6ee;
   font-weight: 600;
@@ -465,9 +498,12 @@ body {
   z-index: 4;
   display: grid;
   background: var(--ov-surface);
-  border: 1px solid var(--ov-line);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--ov-line-strong);
+  box-shadow: var(--ov-shadow);
   border-radius: 6px;
   overflow: hidden;
+  transition: opacity 150ms var(--ov-ease);
 }
 
 .overlay-body.is-locked .ov-zoom {
@@ -502,11 +538,14 @@ body {
 .ov-coords {
   padding: 4px 8px;
   border-radius: 5px;
-  background: #13212ce8;
+  background: #11202be8;
+  backdrop-filter: blur(8px);
   border: 1px solid #355a75;
-  color: #a5d5ff;
+  border-left: 2.5px solid var(--ov-blue);
+  color: #b4ddff;
   font: 600 11px/1.35 Consolas, monospace;
   font-variant-numeric: tabular-nums;
+  box-shadow: var(--ov-shadow);
   max-width: calc(100% - 82px);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -550,11 +589,29 @@ body {
   box-shadow: 0 2px 10px #0007;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .overlay-body,
+  .ov-btn,
+  .ov-zoom {
+    transition: none !important;
+  }
+  .ov-btn:active {
+    transform: none !important;
+  }
+}
+
 @media (max-width: 340px) {
   .ov-opacity input {
     width: 36px;
   }
   .overlay-floor-pill {
+    display: none;
+  }
+}
+
+@media (max-width: 320px) {
+  #ovFloorBtn span,
+  .ov-opacity output {
     display: none;
   }
 }

@@ -1,13 +1,27 @@
 :root {
   color-scheme: dark;
-  --bg: #121719;
-  --panel: #191f21;
-  --card: #222a2c;
-  --line: #30383a;
-  --muted: #98a4a5;
-  --ink: #eaf0ed;
+  --bg: #0f1416;
+  --panel: #151c1e;
+  --surface: #1b2326;
+  --card: #202a2d;
+  --card-hover: #293539;
+  --line: #2d383b;
+  --line-strong: #425154;
+  --muted: #98a8a8;
+  --ink: #edf3f0;
+  --ink-soft: #c4d0ce;
   --gold: #f3c65e;
+  --gold-soft: #f3c65e22;
+  --gold-border: #8c7036;
   --mint: #73dfad;
+  --blue: #68cbff;
+  --danger: #f08370;
+  --hud-bg: #141c1ee6;
+  --shadow-hud: 0 6px 20px #0000005c, inset 0 1px 0 #ffffff0a;
+  --shadow-modal: 0 24px 68px #0000008a, inset 0 1px 0 #ffffff0d;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
   --aside: clamp(328px, 25vw, 397px);
   font:
     15px/1.6 'Microsoft YaHei UI',
@@ -50,13 +64,18 @@ button {
   gap: 8px;
   background: none;
   transition:
-    background 0.16s,
-    color 0.16s,
-    border-color 0.16s;
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
   line-height: 1.4;
 }
-button:hover {
+button:hover:not(:disabled) {
   color: var(--gold);
+}
+button:active:not(:disabled):not(.marker):not(.hero) {
+  transform: translateY(1px);
 }
 button:focus-visible,
 select:focus-visible,
@@ -64,6 +83,7 @@ input:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--gold-soft);
 }
 button svg,
 span svg,
@@ -86,16 +106,23 @@ a {
   text-decoration: none;
 }
 h2 {
-  font-size: 20px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
 }
 h3 {
-  font-size: 15px;
-  margin: 20px 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: #dce6e3;
+  margin: 22px 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #283336;
 }
 p {
   font-size: 14px;
-  color: #bcc6c6;
-  line-height: 1.75;
+  color: var(--ink-soft);
+  line-height: 1.72;
 }
 [hidden] {
   display: none !important;
@@ -110,7 +137,8 @@ header {
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
-  background: #14191b;
+  background: linear-gradient(180deg, #171f22 0%, #12181a 100%);
+  box-shadow: 0 4px 16px #00000038;
   position: relative;
   z-index: 3;
   padding: 0 25px;
@@ -183,21 +211,37 @@ nav .active:after,
   right: 1px;
   background: var(--gold);
   border-radius: 2px 2px 0 0;
+  box-shadow: 0 -1px 10px #f3c65e55;
 }
 .badge {
-  color: #d0d8d5;
-  font: 600 12px Arial;
-  padding: 3px 6px;
-  background: #313a3b;
+  color: #dce5e2;
+  font: 600 12px/1.2 Consolas, Arial, monospace;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  background: #283336;
+  border: 1px solid #3a474a;
   border-radius: 6px;
 }
 .tools {
-  gap: 16px;
+  gap: 12px;
 }
 #status {
   font-size: 13px;
-  color: #bdcac7;
+  color: #c8d5d2;
   white-space: nowrap;
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid #2b3639;
+  background: #172022;
+}
+#status:hover {
+  border-color: #46575a;
+  background: #1d282b;
+}
+#status.unsaved {
+  border-color: #8a443c;
+  background: #2e1b19;
+  color: #f6c7bf;
 }
 .led {
   width: 7px;
@@ -225,28 +269,37 @@ nav .active:after,
   flex: none;
   border-radius: 7px;
 }
-.square:hover,
-.row:hover,
-.secondary:hover,
-.taglist button:hover,
-.maplist button:hover {
-  background: #2a3436;
+.square:hover:not(:disabled),
+.row:hover:not(:disabled),
+.secondary:hover:not(:disabled),
+.taglist button:hover:not(:disabled),
+.maplist button:hover:not(:disabled) {
+  background: var(--card-hover);
+  border-color: #4e5e61;
   color: var(--ink);
 }
 #settings,
 #pinWindow,
 #toggleOverlay {
-  color: #bec8c9;
+  color: #c2cecf;
+  border: 1px solid transparent;
+}
+#settings:hover,
+#pinWindow:hover,
+#toggleOverlay:hover {
+  border-color: #3f4d50;
 }
 #pinWindow.pinned,
 #toggleOverlay.pinned {
   color: var(--gold);
-  background: #332e20;
-  border: 1px solid #826735;
+  background: #322c1d;
+  border: 1px solid var(--gold-border);
+  box-shadow: inset 0 1px 0 #f3c65e24;
 }
 #pinWindow.pinned:hover,
 #toggleOverlay.pinned:hover {
-  background: #423a26;
+  background: #403723;
+  border-color: #ad8b44;
   color: var(--gold);
 }
 dialog.prompt-dialog {
@@ -368,18 +421,32 @@ dialog.prompt-dialog::backdrop {
   flex: none;
 }
 .opacity-control input[type='range'] {
-  width: 120px;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 128px;
+  height: 6px;
   padding: 0;
-  border: none;
-  background: transparent;
+  border: 1px solid #3c4a4d;
+  border-radius: 999px;
+  background: #11181a;
   accent-color: var(--gold);
   cursor: pointer;
+}
+.opacity-control input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 2px solid #161d1f;
+  box-shadow: 0 1px 4px #00000080;
 }
 .opacity-control output {
   font: 600 13px/1 Consolas, monospace;
   font-variant-numeric: tabular-nums;
   color: var(--gold);
-  min-width: 40px;
+  min-width: 42px;
   text-align: right;
 }
 #hotkeyHint,
@@ -602,23 +669,54 @@ aside {
 }
 #tabs {
   flex: none;
-  height: 53px;
-  justify-content: space-between;
+  height: 48px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
-  padding: 0 19px;
+  padding: 0 16px;
 }
 #tabs button {
+  width: 100%;
+  justify-content: center;
   gap: 6px;
+  padding: 0 8px;
   font-size: 14px;
+  border-radius: 6px 6px 0 0;
+  transition: color 150ms ease, background 150ms ease;
+}
+#tabs button:hover {
+  background: #ffffff08;
+}
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #283336;
+  border: 1px solid #3c4a4d;
+  color: #cdd8d5;
+  font: 600 11px/16px Consolas, Arial, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+#tabs button.active .tab-count {
+  background: #3b331f;
+  border-color: #826a34;
+  color: var(--gold);
 }
 #tabs .active:after {
   height: 2px;
+  left: 14px;
+  right: 14px;
 }
 #panel {
   flex: 1;
-  padding: 21px 22px;
+  padding: 16px 18px 20px;
   overflow: auto;
   min-height: 0;
+  scroll-padding-block: 14px;
 }
 .eyeline {
   justify-content: space-between;
@@ -722,9 +820,14 @@ aside {
   width: 100%;
   text-align: left;
   gap: 10px;
-  padding: 14px 5px;
+  padding: 12px 8px;
+  border-radius: 6px;
   border-bottom: 1px solid var(--line);
   font-size: 14px;
+  transition: background 140ms ease;
+}
+.row:hover {
+  background: #ffffff06;
 }
 .row > div {
   text-align: left;
@@ -739,8 +842,9 @@ aside {
   flex: none;
 }
 .chosen {
-  background: #343226 !important;
-  border-color: #867144 !important;
+  background: #302d21 !important;
+  border-color: var(--gold-border) !important;
+  box-shadow: inset 3px 0 var(--gold);
   color: var(--gold);
 }
 .exitico {
@@ -821,13 +925,12 @@ aside {
   z-index: 2;
 }
 .marker {
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--marker-scale, 1));
   position: absolute;
   pointer-events: auto;
   white-space: nowrap;
   color: white;
   box-shadow: 0 3px 6px #02070588;
-  transition: scale 0.12s;
 }
 .marker:focus-visible,
 .marker:hover {
@@ -835,6 +938,7 @@ aside {
   filter: brightness(1.22);
 }
 .marker.label {
+  transform: translate(-50%, -50%) scale(var(--label-scale, 1));
   font-size: 13px;
   color: #f4f6ee;
   font-weight: 600;
@@ -1014,9 +1118,10 @@ aside {
 .mapright,
 #legend,
 #bubble {
-  background: #1a2223f5;
-  border: 1px solid #404c4c;
-  box-shadow: 0 3px 14px #0003;
+  background: var(--hud-bg);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-hud);
   border-radius: 8px;
 }
 .floating {
@@ -1026,7 +1131,12 @@ aside {
   gap: 9px;
 }
 .floating:hover {
-  background: #2a3234;
+  background: #232e31f2;
+  border-color: #5b6d70;
+}
+.send-overlay-btn:hover {
+  border-color: var(--gold-border);
+  color: var(--gold);
 }
 .floating svg:last-child:not(:first-child) {
   color: var(--muted);
@@ -1037,6 +1147,7 @@ aside {
 }
 .loc.set {
   color: #86c9ff;
+  border-color: #3a6484;
 }
 #xyz {
   position: absolute;
@@ -1044,14 +1155,18 @@ aside {
   bottom: 74px;
   left: 23px;
   max-width: calc(100% - 100px);
-  padding: 7px 11px;
-  background: #152430f5;
+  padding: 7px 12px;
+  background: #11202be8;
+  backdrop-filter: blur(8px);
   border: 1px solid #3a5f7c;
+  border-left: 3px solid var(--blue);
   border-radius: 7px;
-  color: #a5d5ff;
+  color: #b4ddff;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 600 13px/1.4 Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-hud);
   pointer-events: none;
 }
 .mapright {
@@ -1329,12 +1444,12 @@ aside {
 dialog {
   width: min(480px, 94vw);
   max-height: 88dvh;
-  background: #1b2224;
+  background: var(--surface);
   color: var(--ink);
   padding: 0;
-  border-radius: 14px;
-  border: 1px solid #3c4746;
-  box-shadow: 0 25px 90px #0007;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 dialog[open] {
@@ -1493,8 +1608,9 @@ dialog.wide {
   }
 }
 .modalhead {
-  padding: 17px 20px 16px 26px;
+  padding: 16px 20px 15px 24px;
   border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #20292d 0%, #1a2225 100%);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1503,7 +1619,8 @@ dialog.wide {
 }
 #inside {
   overflow: auto;
-  padding: 21px 26px 27px;
+  padding: 20px 24px 26px;
+  scroll-padding-block: 14px;
 }
 #inside > p {
   margin-bottom: 15px;
@@ -1516,7 +1633,8 @@ dialog.wide {
   overflow-wrap: anywhere;
 }
 .shot-title,
-#shotFolders > div {
+#shotFolders > div,
+#logFolderRow > div {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1526,25 +1644,29 @@ dialog.wide {
   flex: none;
   color: #86c9ff;
 }
-#shotFolders > div {
+#shotFolders > div,
+#logFolderRow > div {
   justify-content: space-between;
   border-top: 1px solid #364143;
   padding-top: 9px;
   margin-top: 9px;
   font-size: 13px;
 }
-#shotFolders b {
+#shotFolders b,
+#logFolderRow b {
   flex: none;
   font-weight: 500;
 }
-#shotFolders em {
+#shotFolders em,
+#logFolderRow em {
   margin-right: 8px;
   font-size: 12px;
   font-style: normal;
   color: #b3bfbd;
 }
 .folder-actions,
-#folderEditor {
+#folderEditor,
+#logFolderEditor {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -1554,32 +1676,42 @@ dialog.wide {
   row-gap: 8px;
 }
 #folderControls,
-#folderHint {
+#folderHint,
+#logFolderControls,
+#logFolderHint {
   margin: 0 0 12px;
 }
-#folderEditor {
+#folderEditor,
+#logFolderEditor {
   margin-top: 10px;
   gap: 8px;
 }
-#folderEditor input {
+#folderEditor input,
+#logFolderEditor input {
   min-width: 0;
 }
 #folderControls .primary,
-#folderControls .secondary {
+#folderControls .secondary,
+#logFolderControls .primary,
+#logFolderControls .secondary {
   min-height: 38px;
   white-space: nowrap;
   font-size: 14px;
   padding: 8px 12px;
 }
-#folderControls :disabled {
+#folderControls :disabled,
+#logFolderControls :disabled {
   opacity: 0.6;
   cursor: wait;
 }
-#folderHint {
+#folderHint,
+#logFolderHint {
   font-size: 13px;
 }
 #folderHint:empty,
 #folderNote:empty,
+#logFolderHint:empty,
+#logFolderNote:empty,
 #shotHint:empty {
   display: none;
 }
@@ -1775,14 +1907,25 @@ select {
   bottom: 86px;
   left: 50%;
   transform: translateX(-50%);
-  border: 1px solid #657369;
+  border: 1px solid #586c66;
   border-radius: 8px;
-  background: #222d29;
-  padding: 12px 20px;
-  font-size: 14px;
+  background: #1a2523f2;
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  padding: 11px 18px;
+  font-size: 13.5px;
   z-index: 20;
-  box-shadow: 0 5px 16px #0004;
+  box-shadow: var(--shadow-hud);
   pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .guide-card {
+    transition: none !important;
+  }
+  button:active:not(:disabled) {
+    transform: none !important;
+  }
 }
 @media (min-width: 741px) {
   body:has(#xyz) #toast {
@@ -1946,6 +2089,7 @@ select {
   #tabs {
     height: 49px;
     padding: 0 8px;
+    gap: 6px;
   }
   #tabs button {
     font-size: 12px;
@@ -1993,7 +2137,8 @@ select {
     max-width: calc(100% - 60px);
     font-size: 12px;
   }
-  #shotFolders > div {
+  #shotFolders > div,
+  #logFolderRow > div {
     display: grid;
     gap: 2px;
   }

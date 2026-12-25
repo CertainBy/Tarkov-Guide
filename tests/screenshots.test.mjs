@@ -68,7 +68,7 @@ test('新 PvE 会话没有进入战局时，不向上一局地图套用新截图
 function setup(t) {
   const logs = mkdtempSync(join(tmpdir(), 'eft-shots-'))
   t.after(() => rmSync(logs, { recursive: true, force: true }))
-  const root = join(logs, 'ShareX', 'Screenshots')
+  const root = join(logs, 'CustomShots', 'Screenshots')
   const log = join(logs, 'log_repro')
   mkdirSync(log)
   mkdirSync(root, { recursive: true })
@@ -81,7 +81,7 @@ function setup(t) {
   return { root, game, scan: monitor({ logs, shots: [root, game] }) }
 }
 
-test('find Tarkov coordinates in a ShareX year-month folder without confusing ordinary screenshots', (t) => {
+test('find Tarkov coordinates in a year-month screenshot folder without confusing ordinary screenshots', (t) => {
   const { root, scan } = setup(t)
   const month = join(root, localStamp().slice(0, 7))
   mkdirSync(month)

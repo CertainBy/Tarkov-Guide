@@ -10,7 +10,7 @@ export function guideImageUrl(src) {
 }
 
 export function isAllowedRemoteGuideUrl(urlString) {
-  if (typeof urlString !== 'string' || /[\u0000-\u001f\u007f\\]/.test(urlString)) return false
+  if (typeof urlString !== 'string' || /[\u0000-\u001f\u007f-\u009f\\]/.test(urlString)) return false
   try {
     const url = new URL(urlString)
     const authority = urlString.match(/^https:\/\/([^/?#]*)/i)?.[1] || ''
