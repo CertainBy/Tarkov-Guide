@@ -1,19 +1,13 @@
-import { createServer } from 'node:http'
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
-import { execFileSync, spawn } from 'node:child_process'
-import { extname, resolve, join, dirname } from 'node:path'
+import { execFile } from 'node:child_process'
+import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { fileURLToPath } from 'node:url'
-import { priceFeed } from './price-feed.mjs'
-import { mapKey } from './web/core.js'
-import { FolderError, screenshotFolders } from './screenshot-folders.mjs'
+import { promisify } from 'node:util'
+import { mapKey } from '../web/core.js'
 
-const root = dirname(fileURLToPath(import.meta.url))
-const web = join(root, 'web')
-const port = 43127
-const url = 'http://127.0.0.1:' + port
+const run = promisify(execFile)
 
-function folders() {
+export async function detectGameFoldersAsync() {
   let defaults = {}
   if (process.platform === 'win32') {
     const script = String.raw`
@@ -23,13 +17,12 @@ function folders() {
       @{game=$game.InstallLocation;docs=[Environment]::GetFolderPath('MyDocuments')} | ConvertTo-Json -Compress
     `
     try {
-      defaults = JSON.parse(
-        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-          windowsHide: true,
-          encoding: 'utf8',
-          timeout: 10000,
-        }).replace(/^\uFEFF/, ''),
-      )
+      const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 10000,
+      })
+      defaults = JSON.parse(stdout.replace(/^\uFEFF/, '')) || {}
     } catch {}
   }
   const logs = process.env.EFT_LOGS || join(defaults.game || 'C:/Battlestate Games/EFT', 'Logs')
@@ -38,13 +31,13 @@ function folders() {
     join(homedir(), 'Documents'),
     process.env.OneDrive && join(process.env.OneDrive, 'Documents'),
   ]
-  const directories = screenshotFolders({
-    config: join(root, '.local', 'screenshots.txt'),
+  return {
+    logs,
     defaults: docs.filter(Boolean).map((d) => join(d, 'Escape from Tarkov', 'Screenshots')),
-    override: process.env.EFT_SHOTS,
-  })
-  return { logs, directories }
+    override: process.env.EFT_SHOTS || undefined,
+  }
 }
+
 function files(folder, pattern) {
   try {
     return readdirSync(folder, { withFileTypes: true })
@@ -125,7 +118,7 @@ export function screenshot(name) {
   }
   return result
 }
-function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) {
+export function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) {
   const recent = []
   const shotFolders = paths.map((path) => {
     let state = 'empty'
@@ -147,7 +140,7 @@ function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) {
         if (state === 'empty') state = 'plain'
         const coords = screenshot(entry.name)
         if (!coords) continue
-        // No image bytes or individual filenames are sent to the browser.
+        // No image bytes or individual filenames are sent to the renderer.
         try {
           const time = statSync(join(dir, entry.name)).mtimeMs
           state = 'coordinates'
@@ -209,7 +202,7 @@ export function monitor({ logs, shots, directories }) {
     const activeRaid = mode?.[1] === 'pve' && raid
     const minTime = activeRaid ? Math.max(Date.parse(raid.stamp.replace(' ', 'T')), now - 3600000) : Infinity
     const maxTime = activeRaid ? now + 60000 : -Infinity
-    const { shot, shots: raidShots, shotFolders } = scanScreenshots(selected?.shots || shots, minTime, maxTime)
+    const { shot, shots: raidShots, shotFolders } = scanScreenshots(selected?.shots || shots || [], minTime, maxTime)
     return {
       tasks,
       count,
@@ -222,147 +215,6 @@ export function monitor({ logs, shots, directories }) {
       shotFolders,
       shotConfig: selected?.shotConfig,
       mode: mode?.[1],
-      serverVersion: SERVER_VERSION,
     }
   }
-}
-export const SERVER_VERSION = 2
-
-export function portConflictAction(result) {
-  if (!result || typeof result !== 'object' || !('logsFound' in result)) return { action: 'error' }
-  if (result.serverVersion === SERVER_VERSION) {
-    return { action: 'reuse', message: '塔科夫向导已在运行，正在打开页面：' + url }
-  }
-  return {
-    action: 'stale',
-    message:
-      '检测到旧版塔科夫向导仍在后台占用端口 ' +
-      port +
-      '，请先关闭旧的「Tarkov PvE Guide」窗口后再重新运行启动向导。',
-  }
-}
-
-const mime = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.json': 'application/json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-}
-function openBrowser() {
-  if (process.argv.includes('--open') && process.platform === 'win32')
-    spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], {
-      windowsHide: true,
-      stdio: 'ignore',
-    }).unref()
-}
-async function folderRequest(req) {
-  if (req.headers['content-type']?.split(';')[0] !== 'application/json')
-    throw new FolderError('目录设置需要 JSON 数据。', 415)
-  const chunks = []
-  let bytes = 0
-  for await (const chunk of req) {
-    bytes += chunk.length
-    if (bytes > 16384) throw new FolderError('目录路径过长。', 413)
-    chunks.push(chunk)
-  }
-  try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (body && typeof body === 'object' && !Array.isArray(body)) return body
-  } catch {}
-  throw new FolderError('目录设置格式无效。')
-}
-
-export function createGuideServer({ logs, directories } = folders()) {
-  const scan = monitor({ logs, directories })
-  const prices = priceFeed({ bundle: join(web, 'prices.json'), cache: join(root, '.local', 'prices.json') })
-  return createServer(async (req, res) => {
-    const address = '127.0.0.1:' + req.socket.localPort
-    const origin = 'http://' + address
-    const name = req.url.split('?')[0]
-    const post = req.method === 'POST' && req.headers.origin === origin
-    const updatePrices = name === '/api/prices' && post
-    const changeFolder = name === '/api/screenshot-folder' && post
-    if (
-      req.headers.host !== address ||
-      (req.headers.origin && req.headers.origin !== origin) ||
-      (req.method !== 'GET' && !updatePrices && !changeFolder)
-    ) {
-      res.writeHead(403)
-      return res.end()
-    }
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
-    )
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Cache-Control', 'no-cache')
-    try {
-      if (changeFolder) {
-        res.setHeader('Cache-Control', 'no-store')
-        res.setHeader('Content-Type', mime['.json'])
-        try {
-          const result = await directories.change(await folderRequest(req))
-          return res.end(JSON.stringify(result))
-        } catch (err) {
-          res.statusCode = err instanceof FolderError ? err.status : 500
-          return res.end(
-            JSON.stringify({ error: err instanceof FolderError ? err.message : '无法更新截图目录。' }),
-          )
-        }
-      }
-      if (name === '/api/prices') {
-        res.setHeader('Cache-Control', 'no-store')
-        res.setHeader('Content-Type', mime['.json'])
-        try {
-          return res.end(JSON.stringify(updatePrices ? await prices.update() : prices.current()))
-        } catch {
-          res.statusCode = 503
-          return res.end(JSON.stringify({ error: 'PvE prices unavailable' }))
-        }
-      }
-      if (name === '/api/status') {
-        res.setHeader('Cache-Control', 'no-store')
-        res.setHeader('Content-Type', mime['.json'])
-        return res.end(JSON.stringify(scan()))
-      }
-      if (name === '/' || /^\/(?:maps\/)?[\w-]+\.(?:js|html|json|css|svg|webp|txt)$/.test(name)) {
-        const path = join(web, name === '/' ? 'index.html' : name)
-        const content = readFileSync(path)
-        res.setHeader('Content-Type', mime[extname(path)])
-        return res.end(content)
-      }
-    } catch {}
-    res.writeHead(404)
-    res.end()
-  })
-}
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  createGuideServer()
-    .on('error', async (e) => {
-      if (e.code === 'EADDRINUSE') {
-        try {
-          const result = await (await fetch(url + '/api/status')).json()
-          const verdict = portConflictAction(result)
-          if (verdict.action === 'reuse') {
-            console.log(verdict.message)
-            return openBrowser()
-          }
-          if (verdict.action === 'stale') {
-            console.error(verdict.message)
-            process.exitCode = 1
-            return
-          }
-        } catch {}
-      }
-      console.error(e)
-      process.exitCode = 1
-    })
-    .listen(port, '127.0.0.1', () => {
-      console.log('Tarkov PvE   ' + url)
-      openBrowser()
-    })
 }

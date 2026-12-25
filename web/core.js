@@ -134,6 +134,17 @@ export function matchFloor(map, floorIds, x, y, z) {
   }
   return nearest ? floorIds.indexOf(nearest.layer) : -1
 }
+export function countPendingLogChanges(state, events) {
+  if (!events || typeof events !== 'object') return 0
+  let count = 0
+  for (const [id, event] of Object.entries(events)) {
+    if (!/^[0-9a-f]{24}$/i.test(id) || !event || typeof event.stamp !== 'string' || event.stamp <= (state.since || ''))
+      continue
+    if (state.log[id]?.stamp >= event.stamp) continue
+    count++
+  }
+  return count
+}
 export function mergeLog(state, events) {
   let changed = false
   for (const [id, event] of Object.entries(events)) {
@@ -151,6 +162,13 @@ export function mergeLog(state, events) {
     changed = true
   }
   return changed
+}
+function quantity(value, limit) {
+  return Number.isSafeInteger(value) ? Math.min(limit, Math.max(0, value)) : 0
+}
+export function setProgress(entry, goal, amount) {
+  entry.ticks ??= {}
+  entry.ticks[goal.id] = quantity(amount, goal.n)
 }
 export const statusOf = (state, id) => state.manual[id]?.status || state.log[id]?.status || 'idle'
 export function localStamp(t = new Date()) {

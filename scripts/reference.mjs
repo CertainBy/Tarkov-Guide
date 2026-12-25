@@ -34,32 +34,7 @@ for (const item of Object.values(raw.items)) {
   }
 }
 
-const hideoutZh = load('hideout_zh')
-const hideoutEn = load('hideout_en')
-const stations = {}
-for (const station of Object.values(load('hideout')).sort((a, b) => a.areaType - b.areaType)) {
-  stations[station.id] = {
-    name: hideoutZh[station.name] || hideoutEn[station.name],
-    en: hideoutEn[station.name],
-    levels: station.levels.map((stage) => ({
-      level: stage.level,
-      time: stage.constructionTime,
-      materials: stage.itemRequirements.map((r) => ({
-        id: r.item,
-        count: r.count,
-        fir: !!r.attributes?.foundInRaid,
-      })),
-      requires: stage.stationLevelRequirements.map((r) => ({ id: r.station, level: r.level })),
-      skills: stage.skillRequirements.map((r) => ({
-        name: hideoutZh[r.skill] || hideoutEn[r.skill] || r.skill,
-        level: r.level,
-      })),
-      traders: stage.traderRequirements.map((r) => ({ id: r.trader, level: r.value })),
-    })),
-  }
-}
-
 const prices = priceSnapshot(raw)
-save('reference', { items, traders, stations, ...equipment(raw.items, zh) })
+save('reference', { items, traders, ...equipment(raw.items, zh) })
 save('prices', prices)
 console.log(Object.keys(items).length, 'items. Last PvE scan', new Date(prices.asOf).toISOString())

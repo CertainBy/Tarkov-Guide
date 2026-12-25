@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   geometry,
   mergeLog,
+  countPendingLogChanges,
   statusOf,
   localStamp,
   parseShot,
@@ -14,8 +15,9 @@ import {
   bearingLabel,
   matchFloor,
   mapKey,
+  setProgress,
 } from '../web/core.js'
-import { parseSession, monitor, screenshot } from '../server.mjs'
+import { parseSession, monitor, screenshot } from '../src/guide-monitor.mjs'
 import { locations } from '../web/landmarks.js'
 import maps from '../web/maps.json' with { type: 'json' }
 import tasks from '../web/tasks.json' with { type: 'json' }
@@ -47,9 +49,14 @@ test('PvE only, including profile switches, split events and failed tasks', () =
 })
 test('manual correction wins over old events and is superseded by newer ones', () => {
   const state = { log: {}, manual: {}, since: time(1) }
+  assert.equal(countPendingLogChanges(state, { [id]: { stamp: time(0), status: 'done' } }), 0)
+  assert.equal(countPendingLogChanges(state, { invalid: { stamp: time(5), status: 'done' } }), 0)
+  assert.equal(countPendingLogChanges(state, { [id]: { stamp: time(2), status: 'active' } }), 1)
   const sync = (t, status) => mergeLog(state, { [id]: { stamp: time(t), status } })
   assert.equal(sync(0, 'done'), false)
   assert.equal(sync(2, 'active'), true)
+  assert.equal(countPendingLogChanges(state, { [id]: { stamp: time(2), status: 'active' } }), 0)
+  assert.equal(countPendingLogChanges(state, { [id]: { stamp: time(3), status: 'done' } }), 1)
   state.manual[id] = { status: 'failed', at: time(4), note: '测试' }
   assert.equal(sync(2, 'active'), false)
   sync(3, 'active')
@@ -225,15 +232,8 @@ test('every objective is countable and has valid references', () => {
     }
 })
 
-import { stockRows, setQuantity, setProgress } from '../web/supplies.js'
 import items from '../web/items.json' with { type: 'json' }
 
-function fixture(...names) {
-  const selected = tasks.filter((t) => names.includes(t.name))
-  assert.equal(selected.length, names.length)
-  const state = { log: Object.fromEntries(selected.map((t) => [t.id, { status: 'active' }])), manual: {} }
-  return { state, get: () => stockRows(tasks, state) }
-}
 test('every item has a local name, including alternative items', () => {
   const ids = new Set()
   for (const t of tasks)
@@ -244,68 +244,16 @@ test('every item has a local name, including alternative items', () => {
         for (const id of g.supply.ids) assert.ok(items[id].name && items[id].en)
       }
 })
-test('find and give do not double demand and alternative items share a total', () => {
-  const { get } = fixture('短缺', '新手上路')
-  const rows = get()
-  assert.equal(rows.length, 2)
-  assert.ok(rows.every((r) => r.total === 3))
-  assert.equal(rows.find((r) => r.ids.length > 1).ids.length, 52)
-})
-test('hand-in and placement are separate, task progress and stock stay aligned', () => {
-  const { get, state } = fixture('卫生标准')
-  const [give, plant] = get()
-  assert.deepEqual(
-    [give.group, give.total, give.flags, plant.group, plant.total, plant.flags],
-    ['give', 2, ['战局中找到'], 'plant', 1, []],
-  )
-  setQuantity(state, give, 'held', 1)
-  assert.equal(get()[0].missing, 1)
-  assert.equal(get()[1].missing, 1)
-  const { task, goal } = give.sources[0]
-  setProgress(state.manual[task.id], goal, 1)
-  assert.deepEqual([get()[0].done, get()[0].held, get()[0].missing], [1, 0, 1])
-  setQuantity(state, get()[0], 'held', 99)
-  assert.equal(get()[0].held, 1)
-  assert.equal(get()[0].missing, 0)
-  state.manual[task.id].status = 'done'
-  assert.equal(get().length, 0)
-})
-test('grouped items can be assigned to one objective without spending them twice', () => {
-  const { get, state } = fixture('收视灵药')
-  const [r] = get()
-  assert.equal(r.total, 4)
-  setQuantity(state, r.sources[3], 'held', 1)
-  setQuantity(state, get()[0], 'done', 2)
-  assert.equal(get()[0].sources[3].done, 1)
-  assert.equal(get()[0].held, 0)
-  assert.equal(get()[0].missing, 2)
-  setQuantity(state, get()[0], 'held', 1)
-  assert.equal(get()[0].missing, 1)
-  setQuantity(state, get()[0], 'done', 8)
-  assert.deepEqual([get()[0].held, get()[0].missing, get()[0].done], [0, 0, 4])
-})
-test('active tasks only, reservations do not cross conditions or tasks', () => {
-  const make = (id, flags) => ({
-    id,
-    goals: [{ id: 'goal' + id, n: 2, supply: { ids: ['demo'], group: 'give', flags } }],
-  })
-  const sample = [make('A', []), make('B', []), make('C', ['战局中找到']), make('D', [])]
-  const state = {
-    manual: {},
-    pins: ['D'],
-    log: { A: { status: 'active' }, B: { status: 'active' }, C: { status: 'active' } },
-  }
-  const rows = () => stockRows(sample, state)
-  assert.deepEqual(
-    rows().map((r) => r.total),
-    [4, 2],
-  )
-  setQuantity(state, rows()[0], 'held', 3)
-  state.log.A.status = 'done'
-  assert.deepEqual(
-    rows().map((r) => r.missing),
-    [1, 2],
-  )
-  state.log.B.status = 'failed'
-  assert.equal(rows().length, 1)
+test('setProgress clamps objective counts into [0, goal.n] without writing held', () => {
+  const entry = {}
+  const goal = { id: 'g1', n: 3 }
+  setProgress(entry, goal, 2)
+  assert.deepEqual(entry, { ticks: { g1: 2 } })
+  setProgress(entry, goal, 99)
+  assert.equal(entry.ticks.g1, 3)
+  setProgress(entry, goal, -5)
+  assert.equal(entry.ticks.g1, 0)
+  setProgress(entry, goal, 1.5)
+  assert.equal(entry.ticks.g1, 0)
+  assert.equal('held' in entry, false)
 })

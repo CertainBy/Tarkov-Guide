@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { priceSnapshot } from './web/market.js'
+import { existsSync, readFileSync } from 'node:fs'
+import { writeAtomicSync } from './data-dir.mjs'
+import { priceSnapshot } from '../web/market.js'
 
 const source = 'https://json.tarkov.dev/pve/items'
 
@@ -37,9 +37,7 @@ export function priceFeed({ bundle, cache, request = fetch }) {
     if (!response.ok) throw Error('PvE data unavailable')
     const next = priceSnapshot((await response.json()).data)
     if (!usable(next, current())) throw Error('Stale or incomplete PvE prices')
-    mkdirSync(dirname(cache), { recursive: true })
-    writeFileSync(cache + '.part', JSON.stringify(next))
-    renameSync(cache + '.part', cache)
+    writeAtomicSync(cache, JSON.stringify(next))
     saved = next
     lastFetch = Date.now()
     return saved

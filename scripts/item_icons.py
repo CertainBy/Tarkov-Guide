@@ -44,6 +44,5 @@ def bundle(filename, keys):
 base = bundle('previews.json', ids)
 data = json.loads(Path('web/reference.json').read_text('utf8'))
 extra = set(data['ammo']) | set(data['armor'])
-extra.update(m['id'] for s in data['stations'].values() for level in s['levels'] for m in level['materials'])
 extra.update(k for k, item in data['items'].items() if item['group'] in ('交换用物品', '医疗物品', '饮食'))
 bundle('reference-previews.json', extra - set(base))

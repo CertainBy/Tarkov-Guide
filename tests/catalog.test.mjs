@@ -41,29 +41,6 @@ test('按口径、单丸伤害、穿透和弹丸数筛选，缺属性不作零�
   )
 })
 
-import { itemUses } from '../web/catalog.js'
-import tasks from '../web/tasks.json' with { type: 'json' }
-import { HideoutPlan } from '../web/hideout.js'
-
-test('估价关联任务与升级用途，任选组显示组缺口，已上交不减少藏身处材料', () => {
-  const ledx = '5c0530ee86f774697952d952'
-  const clinic = '5c0be5fc86f774467a116593',
-    first = '657315ddab5a49b71f098853'
-  const state = { manual: {}, log: { [clinic]: { status: 'active' }, [first]: { status: 'active' } } }
-  const plan = new HideoutPlan(reference.stations)
-  const find = () => itemUses(tasks, state, plan).get(ledx)
-  const station = find().upgrades[0]
-  plan.setTarget(station.station, station.level)
-  const active = find().quests.filter((u) => u.active)
-  assert.equal(active.length, 2)
-  assert.equal(active.find((u) => u.task.id === first).goal.supply.ids.length, 52)
-  const goal = active.find((u) => u.task.id === clinic).goal
-  state.manual[clinic] = { ticks: { [goal.id]: goal.n } }
-  const result = find()
-  assert.equal(result.quests.find((u) => u.task.id === clinic).missing, 0)
-  assert.ok(result.upgrades[0].planned && result.upgrades[0].missing > 0)
-})
-
 test('短缩写有完整命中时排除单词内部的误匹配，例如 GPU 与 Magpul', () => {
   const result = searchIndex(items, ammo, armor)('GPU')
   assert.ok(result.includes(gpu))

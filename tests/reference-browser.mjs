@@ -1,54 +1,72 @@
-import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
 import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import reference from '../web/reference.json' with { type: 'json' }
 import prices from '../web/prices.json' with { type: 'json' }
-import { testGuide } from './guide-fixture.mjs'
+import { launchDesktopGuide } from './guide-fixture.mjs'
 
 const gpu = '57347ca924597744596b4e71'
-const browser = await chromium.launch({ channel: 'chrome', headless: true })
-const guide = await testGuide()
-const url = guide.origin + '/'
+const guide = await launchDesktopGuide({ width: 1280, height: 800 })
+const p = guide.page
 mkdirSync('.work', { recursive: true })
+
 try {
-  const p = await browser.newPage({ viewport: { width: 1280, height: 800 } })
-  p.setDefaultTimeout(4000)
+  p.setDefaultTimeout(5000)
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('request', (req) => {
-    if (new URL(req.url()).origin !== new URL(url).origin) errors.push(req.url())
+    const u = req.url()
+    if (!u.startsWith('app://guide/') && !u.startsWith('blob:app://guide/') && !u.startsWith('data:')) {
+      errors.push(u)
+    }
   })
   const action = (a) => p.locator('[data-act="' + a + '"]').first()
   const click = (a) => action(a).click()
   const snap = (name) => p.screenshot({ path: '.work/ref-' + name + '.png' })
-  await p.route('**/api/status', (route) => route.fulfill({ json: { count: 0, tasks: {} } }))
-  await p.goto(url, { waitUntil: 'networkidle' })
+
+  await guide.setStatusMock({ count: 0, tasks: {} })
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await action('market').waitFor()
   assert.equal(await action('market').count(), 1)
+  assert.equal(await action('hideout').count(), 0)
+  assert.equal(await action('stock').count(), 0)
   await click('market')
+  assert.equal(await p.locator('#marketUsage').count(), 0)
   await p.fill('#marketSearch', 'GPU')
   const detail = p.locator('#refDetail')
   assert.match(await detail.innerText(), /显示卡/)
   assert.match(await detail.innerText(), /Graphics card/i)
   assert.match(await detail.innerText(), /Therapist/)
-  assert.match(await detail.innerText(), /半导体危机/)
+  assert.doesNotMatch(await detail.innerText(), /任务用途|藏身处升级|半导体危机/)
   assert.equal(await p.locator('#refList [data-id]').first().getAttribute('data-id'), gpu)
   await snap('gpu')
-  await click('ref:task:5ac3464c86f7741d651d6877')
-  await click('backlist')
-  assert.equal(await p.inputValue('#marketSearch'), 'GPU')
   await click('close')
+
   const sample = structuredClone(prices)
   const value = sample.prices[gpu]
   value.low = 300000
   value.scan = Date.now()
   const bolts = '57347c5b245977448d35f6e1'
   sample.prices[bolts] = { blocked: false, low: null, average: null, trader: null, scan: null }
-  let updating = false
-  await p.route('**/api/prices', (route) => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: sample })
-    return updating ? route.fulfill({ json: sample }) : route.abort()
-  })
-  await p.reload({ waitUntil: 'networkidle' })
+
+  await guide.setHook((_e, initial) => {
+    globalThis.__tarkovTestHooks._sample = initial
+    globalThis.__tarkovTestHooks._updating = false
+    globalThis.__tarkovTestHooks.getPrices = () => structuredClone(globalThis.__tarkovTestHooks._sample)
+    globalThis.__tarkovTestHooks.updatePrices = async () => {
+      if (globalThis.__tarkovTestHooks._delayed) {
+        return new Promise((resolve) => {
+          globalThis.__tarkovTestHooks._resolveDelayed = () =>
+            resolve(structuredClone(globalThis.__tarkovTestHooks._sample))
+        })
+      }
+      if (!globalThis.__tarkovTestHooks._updating) throw new Error('offline')
+      return structuredClone(globalThis.__tarkovTestHooks._sample)
+    }
+  }, sample)
+
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await action('market').waitFor()
   await click('market')
   await p.fill('#marketSearch', 'GPU')
   assert.equal(await p.locator('#refList [data-id]').count(), 1)
@@ -56,8 +74,12 @@ try {
   await click('ref:update')
   await p.getByText(/更新失败，保留本地报价/).waitFor()
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽150,000')
-  updating = true
+
   value.scan = Date.now() - 86410000
+  await guide.setHook((_e, next) => {
+    globalThis.__tarkovTestHooks._sample = next
+    globalThis.__tarkovTestHooks._updating = true
+  }, sample)
   await click('ref:update')
   await p.getByText(/已更新 · 最新扫描/).waitFor()
   assert.match(await detail.innerText(), /报价已过期/)
@@ -67,16 +89,22 @@ try {
   assert.doesNotMatch(await detail.innerText(), /₽0/)
   await p.fill('#marketSearch', '5.56 M995')
   assert.match(await detail.innerText(), /跳蚤市场禁售/)
-  const delayed = Promise.withResolvers()
-  await p.route('**/api/prices', (route) => delayed.resolve(route), { times: 1 })
+
+  // Delayed in-flight quote update survives closing and reopening market dialog
+  await guide.setHook(() => {
+    globalThis.__tarkovTestHooks._delayed = true
+  })
   await click('ref:update')
-  const request = await delayed.promise
   await click('close')
   await click('market')
   await p.fill('#marketSearch', '螺栓')
-  await request.fulfill({ json: sample })
+  await guide.setHook(() => {
+    globalThis.__tarkovTestHooks._delayed = false
+    globalThis.__tarkovTestHooks._resolveDelayed?.()
+  })
   await p.getByText(/已更新 · 最新扫描/).waitFor()
   assert.match(await detail.innerText(), /螺栓/)
+
   await p.clock.setFixedTime(new Date(value.scan + 23 * 3600000))
   await p.fill('#marketSearch', 'GPU')
   assert.match(await p.locator('#refList').innerText(), /150,000/)
@@ -86,49 +114,14 @@ try {
   assert.match(await p.locator('#refList').innerText(), /已过期/)
   assert.doesNotMatch(await p.locator('#refList').innerText(), /150,000/)
   await click('close')
-  await p.unroute('**/api/prices')
-  await p.reload({ waitUntil: 'networkidle' })
-  console.log('更新失败、过期、无报价与禁售通过')
 
-  const bench = '5d484fda654e7600681d9315'
-  assert.equal(await action('hideout').count(), 1)
-  await click('hideout')
-  await p.fill('#stationSearch', 'workbench')
-  await click('ref:station:' + bench)
-  await p.selectOption('#targetLevel', '2')
-  await click('ref:stage:2')
-  assert.match(await detail.innerText(), /照明 1 级/)
-  assert.match(await detail.innerText(), /1 小时/)
-  await snap('bench')
-  await click('ref:prerequisites')
-  await click('ref:materials')
-  await p.fill('#materialSearch', 'Bolts')
-  const material = p.locator('[data-material="' + bolts + '-0"]')
-  assert.match(await material.innerText(), /需求 12/)
-  await material.locator('input').fill('5')
-  await material.locator('input').press('Enter')
-  assert.match(await material.innerText(), /缺 7/)
-  await snap('materials')
-  await material.getByRole('button', { name: /查看螺栓价值/ }).click()
-  assert.match(await detail.innerText(), /工作台 2 级/)
-  assert.match(await detail.innerText(), /计划缺 7/)
-  await click('ref:back')
-  assert.equal(await p.inputValue('#materialSearch'), 'Bolts')
-  await click('ref:facilities')
-  p.once('dialog', (d) => d.dismiss())
-  await p.selectOption('#currentLevel', '1')
-  assert.equal(await p.inputValue('#currentLevel'), '0')
-  p.once('dialog', (d) => d.accept())
-  await p.selectOption('#currentLevel', '1')
-  await click('ref:materials')
-  assert.match(await material.innerText(), /需求 10/)
-  assert.equal(await material.locator('input').inputValue(), '3')
-  await p.reload({ waitUntil: 'networkidle' })
-  await click('hideout')
-  await click('ref:materials')
-  assert.equal(await material.locator('input').inputValue(), '3')
-  await click('close')
-  console.log('跨级、补齐前置、专用备料、价格跳转及刷新通过')
+  await guide.setHook(() => {
+    delete globalThis.__tarkovTestHooks.getPrices
+    delete globalThis.__tarkovTestHooks.updatePrices
+  })
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await action('equipment').waitFor()
+  console.log('更新失败、过期、无报价与禁售通过')
 
   const m995 = '59e690b686f7746c9f75e848',
     m855 = '54527a984bdc2d4e668b4567'
@@ -172,6 +165,9 @@ try {
   assert.match(await detail.innerText(), /陶瓷/)
   await click('ref:value:' + plate)
   assert.match(await detail.innerText(), /Granit Br5/)
+  await click('ref:gear:' + plate)
+  assert.match(await detail.innerText(), /陶瓷/)
+  await click('ref:back')
   await click('ref:back')
   await click('ref:back')
   assert.equal(await p.inputValue('#gearSearch'), '6B43')
@@ -179,87 +175,67 @@ try {
   await p.fill('#gearSearch', 'Hexgrid')
   assert.match(await detail.innerText(), /无固定防护/)
   await click('close')
-  console.log('弹药筛选对照、霰弹、护甲分区、兼容插板与回退通过')
+  console.log('弹药筛选对照、霰弹、护甲分区、兼容插板与双向查价跳转通过')
 
+  let backupSeq = 0
   const getBackup = async () => {
+    const out = join(guide.root, `backup-${++backupSeq}.json`)
+    await guide.setExportPath(out)
     await click('settings')
-    const download = p.waitForEvent('download')
     await click('export')
-    return JSON.parse(readFileSync(await (await download).path(), 'utf8'))
+    await p.locator('#toast').filter({ hasText: '已导出备份' }).waitFor()
+    return JSON.parse(readFileSync(out, 'utf8'))
   }
-  const restore = async (backup) => {
+  const restore = async (backupObj) => {
+    await guide.setImportPayload({ cancelled: false, text: JSON.stringify(backupObj) })
     const reload = p.waitForEvent('load')
-    p.once('dialog', (d) => d.accept())
-    await p.setInputFiles('#backup', {
-      name: 'test.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(backup)),
-    })
+    await click('import')
+    await guide.confirmPrompt()
     await reload
     await action('settings').waitFor()
   }
+
   const backup = await getBackup()
   assert.equal(backup.format, 1)
-  assert.equal(backup.state.hideout.levels[bench], 1)
-  assert.equal(backup.state.hideout.targets[bench], 2)
-  assert.equal(backup.state.hideout.held[bench + '-2-' + bolts + '-0'], 3)
   assert.equal(backup.state.prices, undefined)
-  const corrupt = structuredClone(backup)
-  corrupt.state.hideout.levels[bench] = -1
-  const reported = p.waitForEvent('dialog')
-  const loadBad = p.setInputFiles('#backup', {
-    name: 'bad.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(corrupt)),
-  })
-  const error = await reported
-  assert.equal(error.type(), 'alert')
-  assert.match(error.message(), /备份无效/)
-  await error.accept()
-  await loadBad
-  const old = structuredClone(backup)
-  delete old.state.hideout
+  assert.equal('hideout' in backup.state, false)
+
   const task = '657315ddab5a49b71f098853'
-  old.state.manual[task] = { status: 'active', note: '保留笔记', ticks: {} }
-  old.state.pins = [task]
-  await restore(old)
-  await click('hideout')
-  await click('ref:materials')
-  assert.match(await p.locator('#refList').innerText(), /暂无计划材料/)
-  await click('close')
+  const corrupt = structuredClone(backup)
+  corrupt.state.manual[task] = { status: 'active', ticks: { g0: -1 } }
+  await guide.setImportPayload({ cancelled: false, text: JSON.stringify(corrupt) })
+  await click('import')
+  const errText = await guide.confirmPrompt()
+  assert.match(errText, /备份无效/)
+
+  const legacy = structuredClone(backup)
+  legacy.state.hideout = { levels: { bench: 1 }, targets: { bench: 2 }, held: { 'bench-2-bolts-0': 3 } }
+  legacy.state.manual[task] = { status: 'active', note: '保留笔记', ticks: { g0: 1 }, held: { g0: 2 } }
+  legacy.state.pins = [task]
+  await restore(legacy)
   await click('tasks')
   await click('filter:pins')
   await click('open:' + task)
   assert.equal(await p.inputValue('#note'), '保留笔记')
   await click('close')
-  await click('stock')
-  await p.fill('#itemSearch', 'LEDX')
-  await p.locator('.stock-line .item-main').first().click()
-  await p.locator('.stock-line [aria-label="增加已留存"]').first().click()
-  const ledx = '5c0530ee86f774697952d952'
-  assert.equal(await action('stock-price:' + ledx).count(), 1)
-  await click('stock-price:' + ledx)
-  assert.match(await detail.innerText(), /52 种任选，共 3，已留 1，缺 2/)
-  await click('ref:upgrade:5d484fcd654e7668ec2ec322:3')
-  await p.selectOption('#targetLevel', '3')
-  assert.equal(await detail.locator('[data-material$="' + ledx + '-0"] input').inputValue(), '0')
-  await click('ref:back')
-  await click('ref:back')
-  assert.equal(await p.inputValue('#itemSearch'), 'LEDX')
-  assert.equal(await p.locator('.stock-line [aria-label="已留存"]').first().inputValue(), '1')
+  const exportedClean = await getBackup()
+  assert.equal('hideout' in exportedClean.state, false)
+  assert.equal('held' in exportedClean.state.manual[task], false)
+  assert.equal(exportedClean.state.manual[task].note, '保留笔记')
+  assert.deepEqual(exportedClean.state.manual[task].ticks, { g0: 1 })
   await click('close')
-  await click('settings')
-  await restore(backup)
-  await click('hideout')
-  await click('ref:materials')
-  assert.equal(await material.locator('input').inputValue(), '3')
-  await click('close')
-  console.log('无效备份被拒，旧备份保留任务与笔记，新备份恢复升级进度和备料')
+  console.log('无效备份被拒，含 hideout/held 的旧备份成功导入并清洗不再写回')
 
-  await p.route('**/api/prices', (route) => route.abort())
-  await p.route('**/reference-previews.json', (route) => route.abort())
-  await p.setViewportSize({ width: 390, height: 844 })
-  await p.reload({ waitUntil: 'networkidle' })
+  // Narrow viewport + missing previews/prices fallback
+  await guide.setHook(() => {
+    globalThis.__tarkovTestHooks.getPrices = async () => {
+      throw new Error('prices failed')
+    }
+  })
+  await guide.setAssetOverride('/reference-previews.json', { abort: true })
+  await guide.setViewport(390, 844)
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await action('market').waitFor()
   const fits = async () => {
     const overflow = await p
       .locator('header, dialog[open], .ref-toolbar, #refDetail, #refList, .modalhead')
@@ -278,14 +254,6 @@ try {
   assert.equal(await p.inputValue('#marketSearch'), '显卡')
   await fits()
   await click('close')
-  await click('hideout')
-  await click('ref:station:' + bench)
-  await click('ref:stage:3')
-  assert.match(await detail.innerText(), /战局中找到/)
-  await fits()
-  await click('ref:materials')
-  await fits()
-  await click('close')
   await click('equipment')
   await p.fill('#gearSearch', '556 M995')
   await click('ref:pick:' + m995)
@@ -301,39 +269,8 @@ try {
   await click('close')
   console.log('窄屏导航、资料回退、缺图可用通过')
 
-  const changed = structuredClone(reference)
-  changed.stations[bench].levels[1].materials.find((r) => r.id === bolts).count = 1
-  await p.route('**/reference.json', (route) => route.fulfill({ json: changed }))
-  await p.setViewportSize({ width: 1280, height: 800 })
-  await p.reload({ waitUntil: 'networkidle' })
-  for (const cmd of ['equipment', 'market']) {
-    await click(cmd)
-    await p.locator('#refList').waitFor()
-    assert.ok((await p.locator('#refList [data-id]').count()) > 0)
-    await click('close')
-  }
-  await click('hideout')
-  await click('ref:materials')
-  assert.match(await p.locator('#planNotice').innerText(), /螺栓/)
-  assert.equal(await material.locator('input').inputValue(), '1')
-  p.once('dialog', (d) => d.dismiss())
-  await material.locator('[aria-label="减少已备"]').click()
-  await click('close')
-  assert.deepEqual((await getBackup()).state.hideout, backup.state.hideout)
-  await click('close')
-  await click('hideout')
-  await click('ref:materials')
-  p.once('dialog', (d) => d.accept())
-  await material.locator('[aria-label="减少已备"]').click()
-  assert.equal(await material.locator('input').inputValue(), '0')
-  assert.equal(await p.locator('#planNotice').count(), 0)
-  await click('close')
-  assert.equal((await getBackup()).state.hideout.held[bench + '-2-' + bolts + '-0'], undefined)
-  await click('close')
-  console.log('资料更新后各入口仍可打开，只有确认修改才替换旧备料')
   assert.deepEqual(errors, [])
-  console.log('物品价值查询与任务返回通过')
+  console.log('Electron 物品价值与装备端到端验证通过')
 } finally {
-  await browser.close()
   await guide.close()
 }

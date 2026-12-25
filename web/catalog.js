@@ -1,5 +1,3 @@
-import { stockRows } from './supplies.js'
-
 const normalize = (s) =>
   String(s ?? '')
     .normalize('NFKC')
@@ -58,29 +56,4 @@ export function equipmentList(records, filters, ids = Object.keys(records)) {
   })
   if (sort) list.sort((a, b) => (records[b][sort] ?? -1) - (records[a][sort] ?? -1))
   return list
-}
-
-export function itemUses(tasks, state, plan) {
-  const index = new Map()
-  function get(id) {
-    if (!index.has(id)) index.set(id, { quests: [], upgrades: [] })
-    return index.get(id)
-  }
-  const active = new Map()
-  for (const row of stockRows(tasks, state)) for (const s of row.sources) active.set(s.goal.id, s)
-  for (const task of tasks) {
-    for (const goal of task.goals) {
-      if (!goal.supply) continue
-      const progress = active.get(goal.id)
-      const use = { task, goal, active: !!progress, missing: progress?.missing, held: progress?.held }
-      for (const id of goal.supply.ids) get(id).quests.push(use)
-    }
-  }
-  for (const [station, def] of Object.entries(plan.stations)) {
-    for (const { level } of def.levels) {
-      const planned = plan.current(station) < level && plan.target(station) >= level
-      for (const m of plan.materials(station, level)) get(m.id).upgrades.push({ ...m, planned })
-    }
-  }
-  return index
 }

@@ -1,11 +1,9 @@
-import { HideoutPlan, restoreLocalPlan } from './hideout.js'
-import { itemUses, searchIndex } from './catalog.js'
+import { searchIndex } from './catalog.js'
 import { marketView } from './market-view.js'
-import { hideoutView } from './hideout-view.js'
 import { equipmentView } from './equipment-view.js'
 
-const pages = { market: marketView, hideout: hideoutView, equipment: equipmentView }
-const titles = { market: '物品价值', hideout: '藏身处', equipment: '弹药与护甲' }
+const pages = { market: marketView, equipment: equipmentView }
+const titles = { market: '物品价值', equipment: '弹药与护甲' }
 const numeric = new Intl.NumberFormat('zh-CN')
 const number = (n) => (Number.isFinite(n) ? numeric.format(n) : '—')
 const rub = (n) => (Number.isFinite(n) ? '₽' + number(n) : '暂无报价')
@@ -22,12 +20,46 @@ const localTime = (stamp) =>
     : '时间未知'
 
 export function referenceView(services) {
-  const { $, json, esc, icon, btn, modal, state, tasks, items: questItems, previews } = services
+  const {
+    $,
+    json,
+    esc,
+    icon,
+    btn,
+    modal,
+    items: questItems,
+    bridge = window.tarkovGuide,
+  } = services
+  const getQuestItems = typeof questItems === 'function' ? questItems : () => questItems
   const b = (action, text, cls, label) => btn('ref:' + action, text, cls, label)
-  let library, data, page, backToStock
+  let library, data, page
   let history = []
   const dialog = $('dialog')
   let expiryTimer
+
+  function mergeQuestItems(baseItems) {
+    const merged = { ...baseItems }
+    for (const [id, item] of Object.entries(getQuestItems())) {
+      if (merged[id]) {
+        merged[id] = {
+          ...merged[id],
+          name: item.name || merged[id].name,
+          en: item.en || merged[id].en,
+          short: item.short || merged[id].short,
+        }
+      } else {
+        merged[id] = { ...item, group: '任务专用' }
+      }
+    }
+    return merged
+  }
+
+  function rebuildCatalog(target) {
+    if (!target) return
+    target.items = mergeQuestItems(target.baseItems)
+    target.find = searchIndex(target.items, target.ammo, target.armor)
+    target.catalogRevision = (target.catalogRevision || 0) + 1
+  }
 
   function checkPrices() {
     if (dialog.open && $('priceClock')) page.checkAge()
@@ -40,21 +72,25 @@ export function referenceView(services) {
   dialog.addEventListener('close', () => clearTimeout(expiryTimer))
 
   async function load() {
-    const [raw, prices, more] = await Promise.all([
+    const [raw, prices, basePreviews, more] = await Promise.all([
       json('reference.json'),
-      json('api/prices')
+      bridge
+        .getPrices()
         .catch(() => json('prices.json'))
         .catch(() => ({ prices: {} })),
+      json('previews.json').catch(() => ({})),
       json('reference-previews.json').catch(() => ({})),
     ])
-    for (const [id, item] of Object.entries(questItems)) {
-      if (!raw.items[id]) raw.items[id] = { ...item, group: '任务专用' }
-    }
+    const baseItems = raw.items
+    const mergedItems = mergeQuestItems(baseItems)
     return {
       ...raw,
+      baseItems,
+      items: mergedItems,
+      catalogRevision: 1,
       prices,
-      images: { ...previews, ...more },
-      find: searchIndex(raw.items, raw.ammo, raw.armor),
+      images: { ...basePreviews, ...more },
+      find: searchIndex(mergedItems, raw.ammo, raw.armor),
     }
   }
 
@@ -64,10 +100,6 @@ export function referenceView(services) {
       throw e
     })
     return library
-  }
-
-  async function validate(progress) {
-    if (progress !== undefined) new HideoutPlan((await resources()).stations, progress)
   }
 
   function thumbnail(id) {
@@ -105,7 +137,7 @@ export function referenceView(services) {
   }
 
   function frame(tools, content, footer = '') {
-    const parent = history.length ? titles[history.at(-1).kind] : backToStock ? '留物清单' : ''
+    const parent = history.length ? titles[history.at(-1).kind] : ''
     const back = parent ? b('back', icon('arrow-left'), 'square', '返回' + parent) : ''
     const list = b('list', icon('chevron-left'), 'square ref-list-back', '返回结果')
     modal(
@@ -124,7 +156,7 @@ export function referenceView(services) {
   function selectRow(id) {
     const list = $('refList')
     list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false')
-    list.querySelector('[data-id="' + id + '"]').setAttribute('aria-pressed', 'true')
+    list.querySelector('[data-id="' + CSS.escape(id) + '"]')?.setAttribute('aria-pressed', 'true')
     inspect()
   }
 
@@ -135,10 +167,8 @@ export function referenceView(services) {
     data.priceMessage = '正在获取 PvE 报价…'
     page.timestamp()
     try {
-      const response = await fetch('api/prices', { method: 'POST' })
-      if (!response.ok) throw Error()
-      const next = await response.json()
-      if (!next.asOf || !next.prices) throw Error()
+      const next = await bridge.updatePrices()
+      if (!next?.asOf || !next?.prices) throw Error()
       data.prices = next
       data.priceMessage = '已更新 · 最新扫描 ' + localTime(next.asOf)
     } catch {
@@ -162,7 +192,6 @@ export function referenceView(services) {
   }
 
   function restore() {
-    data.uses = itemUses(tasks, state(), data.plan)
     page.render()
     if (page.scroll) {
       for (const [i, id] of ['refList', 'refDetail'].entries())
@@ -203,9 +232,7 @@ export function referenceView(services) {
     try {
       data = await resources()
       if (!dialog.open || marker !== $('refLoading')) return
-      Object.assign(data, restoreLocalPlan(data.stations, state().hideout))
       history = []
-      backToStock = options?.back
       page = null
       go(kind, options)
     } catch (err) {
@@ -218,19 +245,27 @@ export function referenceView(services) {
     if (cmd === 'back' && history.length) {
       page = history.pop()
       restore()
-    } else if (cmd === 'back' && backToStock) backToStock()
-    else if (cmd === 'list') {
+    } else if (cmd === 'list') {
       showList()
     } else if (cmd === 'update') updatePrices()
-    else if (cmd === 'task') {
-      remember()
-      services.openTask(args[0])
-    } else page.action(cmd, ...args)
+    else page.action(cmd, ...args)
   }
 
   function sync() {
-    data.uses = itemUses(tasks, state(), data.plan)
-    page.sync?.()
+    if (!data) return
+    page?.sync?.()
   }
-  return { show, restore, sync, action, validate }
+
+  function updateCatalog() {
+    if (data) {
+      rebuildCatalog(data)
+      if (dialog.open && page && ($('refList') || $('refDetail'))) page.sync?.()
+    } else if (library) {
+      void library.then((loaded) => {
+        rebuildCatalog(loaded)
+        if (data === loaded && dialog.open && page && ($('refList') || $('refDetail'))) page.sync?.()
+      }).catch(() => {})
+    }
+  }
+  return { show, restore, sync, updateCatalog, action }
 }

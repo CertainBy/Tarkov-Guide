@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { priceSnapshot, quote } from '../web/market.js'
+import { priceFeed } from '../src/price-feed.mjs'
 
 const now = Date.parse('2026-12-19T13:00Z')
 const gpu = {
@@ -73,7 +74,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 test('只在手动更新时访问固定的 PvE 地址，断网或重启后仍有上次的有效价格', async (t) => {
-  const { priceFeed } = await import('../price-feed.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'tarkov-prices-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bundle = join(dir, 'prices.json')
@@ -103,7 +103,6 @@ test('只在手动更新时访问固定的 PvE 地址，断网或重启后仍有
 })
 
 test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地值', async (t) => {
-  const { priceFeed } = await import('../price-feed.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'tarkov-old-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bundle = join(dir, 'prices.json'),

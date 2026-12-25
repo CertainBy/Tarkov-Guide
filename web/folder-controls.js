@@ -6,7 +6,7 @@ const states = {
   coordinates: '有坐标文件',
 }
 
-export function folderControls({ $, btn, icon, esc, sync }) {
+export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide }) {
   let busy = false
   let config
   const html =
@@ -53,9 +53,7 @@ export function folderControls({ $, btn, icon, esc, sync }) {
       .join('')
     const hint = $('folderHint')
     if (!config) {
-      hint.textContent = result
-        ? '当前服务版本较早，请关闭启动窗口并重新运行启动向导.cmd。'
-        : '正在连接本机服务…'
+      hint.textContent = result ? '暂时无法获取截图目录配置。' : '正在读取本机目录状态…'
       hint.dataset.offline = 'true'
     } else if (hint.dataset.offline) {
       delete hint.dataset.offline
@@ -90,13 +88,8 @@ export function folderControls({ $, btn, icon, esc, sync }) {
     controls()
     hint.textContent = name === 'pick' ? '请在 Windows 窗口中选择截图文件夹。' : '正在更新目录…'
     try {
-      const response = await fetch('/api/screenshot-folder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || '目录更新失败。')
+      const data = await bridge.changeScreenshotFolder(payload)
+      if (!data?.ok) throw new Error(data?.error || '目录更新失败。')
       if (!data.cancelled) await sync()
       if (hint !== $('folderHint')) return
       if (data.cancelled) {
@@ -108,7 +101,7 @@ export function folderControls({ $, btn, icon, esc, sync }) {
       }
     } catch (error) {
       if (hint !== $('folderHint')) return
-      hint.textContent = error instanceof TypeError ? '未连接本机服务，请检查启动窗口。' : error.message
+      hint.textContent = error?.message || '目录更新失败。'
       hint.className = 'red'
       if (name === 'pick') edit(true)
     } finally {

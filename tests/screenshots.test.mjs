@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { monitor, parseSession, screenshot, SERVER_VERSION, portConflictAction } from '../server.mjs'
+import { monitor, parseSession, screenshot } from '../src/guide-monitor.mjs'
 import { localStamp } from '../web/core.js'
 
 const logLine = (stamp, text) => stamp + '|test|Info|application|' + text + '\r\n'
@@ -176,12 +176,4 @@ test('return up to 10 chronological screenshots from the active raid and ignore 
   assert.equal(res.shots[0].x, 2.5)
   assert.equal(res.shots.at(-1).x, 11.5)
   assert.deepEqual(res.shot, res.shots.at(-1))
-})
-
-test('EADDRINUSE differentiates stale older server from current running guide server', () => {
-  assert.equal(portConflictAction({ logsFound: true }).action, 'stale')
-  assert.equal(portConflictAction({ logsFound: true, serverVersion: SERVER_VERSION - 1 }).action, 'stale')
-  assert.equal(portConflictAction({ logsFound: true, serverVersion: SERVER_VERSION }).action, 'reuse')
-  assert.equal(portConflictAction({ hello: 'other-app' }).action, 'error')
-  assert.equal(portConflictAction(null).action, 'error')
 })

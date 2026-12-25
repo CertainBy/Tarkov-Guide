@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--reference', action='store_true', help='Only update item, equipment and hideout sources')
+parser.add_argument('--reference', action='store_true', help='Only update item, equipment and trader sources')
 args = parser.parse_args()
 folder = Path('.work')
 folder.mkdir(exist_ok=True)
@@ -22,8 +22,7 @@ def download(url, target):
     temp.replace(folder / target)
 
 
-sources = ['items', 'items_zh', 'items_en', 'traders', 'traders_en', 'traders_zh',
-           'hideout', 'hideout_zh', 'hideout_en']
+sources = ['items', 'items_zh', 'items_en', 'traders', 'traders_en', 'traders_zh']
 if not args.reference:
     sources += ['maps', 'maps_zh', 'maps_en', 'tasks', 'tasks_zh', 'tasks_en']
     download('https://raw.githubusercontent.com/the-hideout/tarkov-dev/main/src/data/maps.json', 'geo.json')

@@ -1,6 +1,4 @@
 import { locations } from './landmarks.js'
-import { setProgress } from './supplies.js'
-import { stockView } from './stock-view.js'
 import { referenceView } from './reference-view.js'
 import { folderControls } from './folder-controls.js'
 import {
@@ -10,8 +8,10 @@ import {
   headingFromQuaternion,
   bearingLabel,
   matchFloor,
+  setProgress,
   statusOf,
   mergeLog,
+  countPendingLogChanges,
   localStamp,
 } from './core.js'
 
@@ -21,10 +21,41 @@ const json = async (p) => {
   if (!r.ok) throw Error(p)
   return r.json()
 }
-const [maps, tasks, icons, items, previews] = await Promise.all(
-  ['maps.json', 'tasks.json', 'icons.json', 'items.json', 'previews.json'].map(json),
-)
-const byId = new Map(tasks.map((t) => [t.id, t]))
+const bridge = window.tarkovGuide
+let initialized = false
+let queuedCatalog = null
+let queuedStatus = null
+bridge.onTaskCatalogChanged?.((catalog) => {
+  if (!initialized) {
+    if (!queuedCatalog || (catalog?.revision || 0) >= (queuedCatalog.revision || 0)) queuedCatalog = catalog
+    return
+  }
+  applyTaskCatalog(catalog)
+})
+bridge.onStatusUpdated?.((envelope) => {
+  if (!initialized) {
+    queuedStatus = envelope
+    return
+  }
+  applyStatus(envelope)
+})
+const [maps, icons, boot] = await Promise.all([
+  ...['maps.json', 'icons.json'].map(json),
+  bridge.bootstrap(),
+])
+let initialCatalog = boot?.taskCatalog
+if (!initialCatalog?.tasks || !initialCatalog?.items) {
+  const [fallbackTasks, fallbackItems] = await Promise.all(['tasks.json', 'items.json'].map(json))
+  initialCatalog = { tasks: fallbackTasks, items: fallbackItems, source: 'bundle', updatedAt: null, revision: 0 }
+}
+let tasks = initialCatalog.tasks
+let items = initialCatalog.items
+let byId = new Map(tasks.map((t) => [t.id, t]))
+let taskCatalogMeta = {
+  source: initialCatalog.source === 'cache' ? 'cache' : 'bundle',
+  updatedAt: Number.isFinite(initialCatalog.updatedAt) ? initialCatalog.updatedAt : null,
+  revision: Number.isFinite(initialCatalog.revision) ? initialCatalog.revision : 0,
+}
 const esc = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -38,18 +69,18 @@ const icon = (n, w = 18) =>
   '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">' +
   (icons[n] || '') +
   '</svg>'
-const btn = (a, body, c = '', label = '') =>
+const btn = (a, body, c = '', label = '', extraAttrs = '') =>
   '<button data-act="' +
   esc(a) +
   '" class="' +
   c +
   '" ' +
   (label ? 'aria-label="' + esc(label) + '" title="' + esc(label) + '"' : '') +
+  extraAttrs +
   '>' +
   body +
   '</button>'
-const tool = (a, i, l, c = '') => btn(a, icon(i, 19), 'square ' + c, l)
-const storeKey = 'eft.pve.v1'
+const tool = (a, i, l, c = '', extraAttrs = '') => btn(a, icon(i, 19), 'square ' + c, l, extraAttrs)
 const defaultLocate = () => ({ heading: true, trail: true, autoFloor: true })
 const defaults = () => ({
   manual: {},
@@ -60,11 +91,75 @@ const defaults = () => ({
   locate: defaultLocate(),
   follow: true,
 })
-let state = Object.assign(defaults(), JSON.parse(localStorage.getItem(storeKey) || '{}'))
+const desktopMeta = {
+  version: boot?.version || '0.1.0',
+  dataDir: boot?.dataDir || '',
+  dataDirSource: boot?.dataDirSource || 'portable',
+}
+let desktopPrefs = Object.assign(
+  {
+    alwaysOnTop: false,
+    closeToTray: false,
+    hotkeyEnabled: true,
+    hotkey: 'Alt+M',
+    taskLogAutoRefresh: true,
+    taskCatalogAutoUpdate: false,
+  },
+  boot?.prefs || {},
+)
+let hotkeyStatus = boot?.hotkeyStatus || {
+  enabled: Boolean(desktopPrefs.hotkeyEnabled),
+  hotkey: desktopPrefs.hotkey || 'Alt+M',
+  registered: false,
+  error: '',
+}
+let updateState = { busy: false, result: null }
+let recordingHotkey = false
+let hotkeyCaptureHandler = null
+let syncFrozen = false
+let saveError = ''
+let saveSeq = 0
+let lastStatusSeq = 0
+let initialTaskLogSynced = Boolean(boot?.initialTaskLogSynced)
+let pendingTaskLogCount = 0
+let lastTaskLogSyncAt = 0
+let taskLogBusy = false
+let taskLogNotice = { text: '', cls: 'muted' }
+let taskCatalogBusy = false
+let taskCatalogResetting = false
+let taskCatalogNotice = { text: '', cls: 'muted' }
+let lastSyncNoticeSource = ''
+let detailNeedsRefresh = false
+let state = Object.assign(defaults(), boot?.state && typeof boot.state === 'object' ? boot.state : {})
 state.locate = Object.assign(defaultLocate(), state.locate)
 delete state.learned
+delete state.hideout
+function setSaveError(message) {
+  if (saveError === message) return
+  saveError = message
+  topbar()
+  if (dlg.open && $('desktopPrefsBox')) settings()
+}
 function save() {
-  localStorage.setItem(storeKey, JSON.stringify(state))
+  if (syncFrozen || boot?.readError) return
+  const seq = ++saveSeq
+  void bridge
+    .saveState(state)
+    .then((res) => {
+      if (seq !== saveSeq) return
+      if (res && res.ok === false) setSaveError(res.error || '本地存档保存失败。')
+      else setSaveError('')
+    })
+    .catch((err) => {
+      if (seq !== saveSeq) return
+      setSaveError(err?.message || '本地存档保存失败。')
+    })
+}
+async function saveNow(nextState = state) {
+  const res = await bridge.saveStateNow(nextState)
+  if (!res?.ok) throw new Error(res?.error || '写入本地存档失败。')
+  saveSeq++
+  setSaveError('')
 }
 const status = (id) => statusOf(state, id)
 const statusNames = { idle: '未接取', active: '进行中', done: '已完成', failed: '失败' }
@@ -89,10 +184,15 @@ const allTasks = () => [
 ]
 const task = (id) => byId.get(id) || allTasks().find((t) => t.id === id)
 const pinned = (t) => state.pins.includes(t.id)
-const checked = (t, g) => (status(t.id) === 'done' ? g.n : state.manual[t.id]?.ticks?.[g.id] || 0)
+const checked = (t, g) => {
+  if (status(t.id) === 'done') return g.n
+  const raw = state.manual[t.id]?.ticks?.[g.id]
+  return Number.isSafeInteger(raw) && raw >= 0 ? raw : 0
+}
 const count = (t) => t.goals.filter((g) => checked(t, g) >= g.n).length
 const grid = $('map'),
-  dlg = $('dialog')
+  dlg = $('dialog'),
+  promptDlg = $('promptDialog')
 let key = Object.hasOwn(locations, state.map) ? state.map : 'ground-zero',
   tab = 'exits',
   side = 'pmc',
@@ -116,7 +216,7 @@ let focusExit = -1,
   expanded = '',
   returnTo = ''
 const current = () => maps[key]
-const folders = folderControls({ $, btn, icon, esc, sync })
+const folders = folderControls({ $, btn, icon, esc, sync, bridge })
 const reference = referenceView({
   $,
   json,
@@ -124,36 +224,8 @@ const reference = referenceView({
   btn,
   icon,
   modal,
-  tasks,
-  items,
-  previews,
-  status,
-  statusNames,
-  save,
-  state: () => state,
-  openTask(id) {
-    returnTo = 'market'
-    detail(id)
-  },
-})
-const stock = stockView({
-  $,
-  esc,
-  btn,
-  icon,
-  modal,
-  tasks,
-  state: () => state,
-  items,
-  previews,
-  refresh,
-  openPrice(id) {
-    reference.show('market', { id, back: () => stock.show(true) })
-  },
-  openTask(id) {
-    returnTo = 'stock'
-    detail(id)
-  },
+  bridge,
+  items: () => items,
 })
 const onMap = (t) => t.maps.includes(key)
 const visibleGoals = () =>
@@ -214,7 +286,113 @@ function toast(t) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => ($('toast').hidden = true), 3600)
 }
+let promptResolver = null
+function closePrompt(answer) {
+  if (promptDlg.open) promptDlg.close()
+  const resolve = promptResolver
+  promptResolver = null
+  if (resolve) resolve(answer)
+}
+function showPrompt({ title, message, confirmText = '确定', cancelText = '取消', alertOnly = false, danger = false }) {
+  if (promptResolver) closePrompt(false)
+  const previousFocus = document.activeElement
+  return new Promise((resolve) => {
+    promptResolver = (answer) => {
+      if (previousFocus && typeof previousFocus.focus === 'function' && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
+      resolve(answer)
+    }
+    promptDlg.innerHTML =
+      '<div class="modalhead"><h2>' +
+      esc(title) +
+      '</h2><button type="button" class="square" data-prompt="cancel" aria-label="关闭" title="关闭">' +
+      icon('x', 19) +
+      '</button></div><div class="prompt-body"><p>' +
+      esc(message) +
+      '</p><div class="formactions">' +
+      (alertOnly
+        ? ''
+        : '<button type="button" class="secondary" data-prompt="cancel">' + esc(cancelText) + '</button>') +
+      '<button type="button" class="' +
+      (danger ? 'primary danger-btn' : 'primary') +
+      '" data-prompt="confirm">' +
+      esc(confirmText) +
+      '</button></div></div>'
+    promptDlg.showModal()
+    promptDlg.querySelector('[data-prompt="confirm"]')?.focus()
+  })
+}
+function appConfirm(message, options = {}) {
+  return showPrompt({
+    title: options.title || '请确认',
+    message,
+    confirmText: options.confirmText || '确定',
+    cancelText: options.cancelText || '取消',
+    danger: Boolean(options.danger),
+    alertOnly: false,
+  })
+}
+function appAlert(message, options = {}) {
+  return showPrompt({
+    title: options.title || '提示',
+    message,
+    confirmText: options.okText || '知道了',
+    alertOnly: true,
+  })
+}
+promptDlg.addEventListener('cancel', (e) => {
+  e.preventDefault()
+  closePrompt(false)
+})
+promptDlg.addEventListener('click', (e) => {
+  const trigger = e.target.closest('[data-prompt]')
+  if (trigger) {
+    closePrompt(trigger.dataset.prompt === 'confirm')
+    return
+  }
+  if (e.target === promptDlg) {
+    const r = promptDlg.getBoundingClientRect()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+      closePrompt(false)
+    }
+  }
+})
+function stopHotkeyCapture() {
+  recordingHotkey = false
+  if (hotkeyCaptureHandler) {
+    window.removeEventListener('keydown', hotkeyCaptureHandler, true)
+    hotkeyCaptureHandler = null
+  }
+}
+dlg.addEventListener('close', () => {
+  stopHotkeyCapture()
+  detailNeedsRefresh = false
+})
+function updatePinButton() {
+  const pinBtn = $('pinWindow')
+  if (!pinBtn) return
+  const pinnedNow = Boolean(desktopPrefs?.alwaysOnTop)
+  pinBtn.innerHTML = icon('pin', 19)
+  pinBtn.classList.toggle('pinned', pinnedNow)
+  pinBtn.setAttribute('aria-pressed', String(pinnedNow))
+  const label = pinnedNow ? '取消窗口置顶' : '窗口置顶'
+  pinBtn.title = label
+  pinBtn.setAttribute('aria-label', label)
+}
+bridge.onPrefsChanged(({ prefs, hotkeyStatus: nextStatus }) => {
+  const prevAuto = desktopPrefs?.taskLogAutoRefresh !== false
+  if (prefs) desktopPrefs = Object.assign({}, desktopPrefs, prefs)
+  if (nextStatus) hotkeyStatus = nextStatus
+  updatePinButton()
+  updateTaskManualSyncBar()
+  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey) settings()
+  if (!prevAuto && desktopPrefs.taskLogAutoRefresh !== false && initialized) {
+    void sync({ forceTasks: true })
+  }
+})
 function modal(title, html, cls = '', scope = '') {
+  stopHotkeyCapture()
   dlg.className = cls
   if (scope) {
     dlg.dataset.scope = scope
@@ -258,22 +436,23 @@ function topbar() {
       '任务',
       '<span class="badge">' + allTasks().filter((t) => status(t.id) === 'active').length + '</span>',
     ) +
-    nav('stock', 'backpack', '留物清单', '留物') +
     nav('market', 'coins', '物品价值', '估价') +
-    nav('hideout', 'wrench', '藏身处', '藏身处') +
     nav('equipment', 'shield', '弹药与护甲', '装备')
   $('settings').innerHTML = icon('settings', 20)
-  $('status').innerHTML =
-    '<i class="led ' +
-    (result?.count ? 'ok' : '') +
-    '"></i>' +
-    (result?.count
-      ? recentRaid(result.raid) && result.mode === 'pve'
-        ? '日志已连接'
-        : '已读取历史日志'
-      : result?.logsFound
-        ? '等待 PvE 日志'
-        : '日志未连接')
+  updatePinButton()
+  $('status').classList.toggle('unsaved', Boolean(saveError))
+  $('status').innerHTML = saveError
+    ? '<i class="led warn"></i>存档未保存'
+    : '<i class="led ' +
+      (result?.count ? 'ok' : '') +
+      '"></i>' +
+      (result?.count
+        ? recentRaid(result.raid) && result.mode === 'pve'
+          ? '日志已连接'
+          : '已读取历史日志'
+        : result?.logsFound
+          ? '等待 PvE 日志'
+          : '日志未连接')
 }
 function left() {
   const m = current()
@@ -300,16 +479,13 @@ function left() {
   $('tabs').innerHTML = [
     ['exits', 'log-out', '撤离点'],
     ['goals', 'flag', '本局任务'],
-    ['stock', 'backpack', '留物清单'],
   ]
     .map(([k, i, s]) => btn('tab:' + k, icon(i, 16) + s, tab === k ? 'active' : ''))
     .join('')
   const panel = $('panel'),
     act = $('action')
   act.innerHTML = ''
-  if (tab === 'stock') {
-    stock.compact(panel, act)
-  } else if (tab === 'exits') {
+  if (tab === 'exits') {
     const exits = m.exits.map((e, i) => ({ ...e, i })).filter((e) => e.side === 'shared' || e.side === side)
     panel.innerHTML =
       '<div class="segment">' +
@@ -337,10 +513,22 @@ function left() {
         .join('') || '<p class="empty">这张地图没有单列的 Scav 出口记录。</p>')
     act.innerHTML = btn('landmarks', icon('map-pin') + '选择地标定位', 'secondary')
   } else {
+    const pendingBadge = pendingTaskLogCount > 0 ? '<i class="pending-dot" aria-hidden="true"></i>' : ''
+    const refreshTip =
+      '立即刷新本机任务进度' +
+      (pendingTaskLogCount > 0 ? '（发现 ' + pendingTaskLogCount + ' 项待同步）' : '')
     panel.innerHTML =
-      '<div class="eyeline"><span>已固定与本图进行中</span><span>' +
+      '<div class="eyeline"><span>已固定与本图进行中</span><span class="eyeline-tools"><span>' +
       local.length +
-      ' 项</span></div>' +
+      ' 项</span>' +
+      btn(
+        'refresh-task-logs:sidebar',
+        icon('refresh-cw', 14) + pendingBadge,
+        'inline-icon' + (taskLogBusy ? ' busy' : '') + (pendingTaskLogCount > 0 ? ' has-pending' : ''),
+        refreshTip,
+        taskLogBusy ? ' disabled' : '',
+      ) +
+      '</span></div>' +
       (local
         .map((t) =>
           btn(
@@ -955,10 +1143,10 @@ function inMap(at) {
   const [a, b] = region.point(at)
   return a >= 0 && b >= 0 && a <= region.w && b <= region.h
 }
-function setMap(k) {
+function setMap(k, persist = true) {
   key = k
   state.map = k
-  save()
+  if (persist) save()
   floor = 0
   position = null
   trail = []
@@ -1105,7 +1293,7 @@ function shotStatus() {
     const bearing = activeBearing()
     return position.name + ' · ' + position.desc + (bearing ? ' · 朝向 ' + bearing.text : '')
   }
-  if (!result) return '暂未连接本机服务'
+  if (!result) return '正在读取本机战局状态'
   if (!result.logsFound) return '未找到游戏日志，请手动选择地图并粘贴文件名'
   if (result.mode !== 'pve' || !recentRaid(result.raid)) return '等待新的 PvE 战局'
   const raidMap = mapKey(result.raid.key)
@@ -1147,7 +1335,7 @@ function updateShotDialog() {
 function locateDialog() {
   modal(
     '截图定位',
-    '<p>进战局后按游戏内的「截图」键，向导每 5 秒读取一次文件名。蓝点标记拍照位置，含视角数据时指向当前朝向，移动后再截一张可更新轨迹。</p>' +
+    '<p>进战局后按游戏内的「截图」键，向导在截图落盘后立即刷新位置（并保留每 5 秒兜底检查）。蓝点标记拍照位置，含视角数据时指向当前朝向，移动后再截一张可更新轨迹。</p>' +
       '<div class="shot-info"><div class="shot-title">' +
       icon('locate-fixed') +
       '<strong id="shotStatus" role="status"></strong></div><div id="shotFolders"></div></div>' +
@@ -1168,6 +1356,200 @@ function locateDialog() {
   }
 }
 
+function formatDateTime(ts) {
+  if (!Number.isFinite(ts)) return ''
+  return new Date(ts).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+function formatClock(ts) {
+  if (!Number.isFinite(ts)) return ''
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
+}
+function taskCatalogSummaryText() {
+  if (taskCatalogMeta.source === 'cache' && taskCatalogMeta.updatedAt) {
+    return '在线缓存（' + tasks.length + ' 项）· 更新于 ' + formatDateTime(taskCatalogMeta.updatedAt)
+  }
+  return '内置任务资料（' + tasks.length + ' 项）'
+}
+function renderTaskManualStatusText() {
+  if (taskCatalogBusy) return { cls: 'muted', text: '正在从 Tarkov.dev 更新任务资料…' }
+  if (taskLogBusy) return { cls: 'muted', text: '正在同步本机任务进度…' }
+  if (taskCatalogNotice.cls === 'red' && taskLogNotice.cls !== 'red') return taskCatalogNotice
+  if (taskLogNotice.cls === 'red' && taskCatalogNotice.cls !== 'red') return taskLogNotice
+  if (lastSyncNoticeSource === 'catalog' && taskCatalogNotice.text) return taskCatalogNotice
+  if (lastSyncNoticeSource === 'log' && taskLogNotice.text) return taskLogNotice
+  if (taskCatalogNotice.text) return taskCatalogNotice
+  if (taskLogNotice.text) return taskLogNotice
+  const modeText = desktopPrefs.taskLogAutoRefresh !== false ? '日志自动同步' : '日志手动同步'
+  const pendingText = pendingTaskLogCount > 0 ? ' · 有 ' + pendingTaskLogCount + ' 项待同步' : ''
+  return { cls: pendingTaskLogCount > 0 ? 'gold' : 'muted', text: modeText + pendingText + ' · ' + taskCatalogSummaryText() }
+}
+function ensureTaskManualSyncBarDom() {
+  const bar = $('taskSyncBar')
+  if (!bar || $('taskSyncAutoBtn')) return bar
+  bar.innerHTML =
+    '<div class="task-sync-actions">' +
+    btn(
+      'pref:taskLogAutoRefresh',
+      '<span class="sync-ico"></span><span class="btn-label"></span>',
+      'sync-chip',
+      '切换本机任务日志自动或手动刷新',
+      ' id="taskSyncAutoBtn"',
+    ) +
+    btn(
+      'refresh-task-logs:modal',
+      icon('refresh-cw', 14) + '<span class="btn-label">刷新进度</span><i class="pending-dot" aria-hidden="true" hidden></i>',
+      'sync-chip',
+      '立即读取本机游戏日志并同步任务进度',
+      ' id="taskSyncLogBtn"',
+    ) +
+    btn(
+      'update-task-catalog',
+      icon('download', 14) + '<span class="btn-label">更新资料</span>',
+      'sync-chip',
+      '从 Tarkov.dev 联网更新 PvE 任务资料库',
+      ' id="taskSyncCatalogBtn"',
+    ) +
+    '</div><p id="taskSyncStatus" class="task-sync-status muted" role="status"></p>'
+  return bar
+}
+function updateTaskManualSyncBar() {
+  const bar = ensureTaskManualSyncBarDom()
+  if (!bar) return
+  const autoOn = desktopPrefs.taskLogAutoRefresh !== false
+  const autoBtn = $('taskSyncAutoBtn')
+  if (autoBtn) {
+    autoBtn.className = 'sync-chip' + (autoOn ? ' on' : '')
+    autoBtn.setAttribute('aria-pressed', String(autoOn))
+    const ico = autoBtn.querySelector('.sync-ico')
+    const wantIcon = autoOn ? 'square-check' : 'square'
+    if (ico && ico.dataset.ico !== wantIcon) {
+      ico.dataset.ico = wantIcon
+      ico.innerHTML = icon(wantIcon, 15)
+    }
+    const lbl = autoBtn.querySelector('.btn-label')
+    if (lbl) lbl.textContent = autoOn ? '日志自动刷新' : '日志手动刷新'
+  }
+  const logBtn = $('taskSyncLogBtn')
+  if (logBtn) {
+    logBtn.disabled = taskLogBusy
+    logBtn.className = 'sync-chip' + (pendingTaskLogCount > 0 ? ' has-pending' : '')
+    const lbl = logBtn.querySelector('.btn-label')
+    if (lbl) {
+      lbl.textContent = taskLogBusy
+        ? '同步中…'
+        : '刷新进度' + (pendingTaskLogCount > 0 ? ' (' + pendingTaskLogCount + ')' : '')
+    }
+    const dot = logBtn.querySelector('.pending-dot')
+    if (dot) dot.hidden = pendingTaskLogCount <= 0
+  }
+  const catBtn = $('taskSyncCatalogBtn')
+  if (catBtn) {
+    catBtn.disabled = taskCatalogBusy
+    const lbl = catBtn.querySelector('.btn-label')
+    if (lbl) lbl.textContent = taskCatalogBusy ? '更新中…' : '更新资料'
+  }
+  const statusEl = $('taskSyncStatus')
+  if (statusEl) {
+    const statusInfo = renderTaskManualStatusText()
+    statusEl.className = 'task-sync-status ' + statusInfo.cls
+    statusEl.textContent = statusInfo.text
+  }
+}
+function updateSettingsSyncSection() {
+  const logStatusEl = $('settingsTaskLogStatus')
+  if (logStatusEl) {
+    const info = taskLogBusy
+      ? { cls: 'muted', text: '正在读取本机游戏日志…' }
+      : taskLogNotice.text
+        ? taskLogNotice
+        : {
+            cls: pendingTaskLogCount > 0 ? 'gold' : 'muted',
+            text:
+              pendingTaskLogCount > 0
+                ? '检测到 ' + pendingTaskLogCount + ' 项任务进度待同步，可点击右侧按钮立即刷新。'
+                : lastTaskLogSyncAt
+                  ? '最近同步 · ' + formatClock(lastTaskLogSyncAt)
+                  : '等待读取本机 PvE 任务日志。',
+          }
+    logStatusEl.className = 'sync-inline-status ' + info.cls
+    logStatusEl.textContent = info.text
+  }
+  const logBtn = $('settingsTaskLogBtn')
+  if (logBtn) {
+    logBtn.disabled = taskLogBusy
+    const lbl = logBtn.querySelector('.btn-label')
+    if (lbl) lbl.textContent = taskLogBusy ? '同步中…' : '刷新任务进度'
+    const dot = logBtn.querySelector('.pending-dot')
+    if (dot) dot.hidden = pendingTaskLogCount <= 0
+  }
+  const catalogMetaEl = $('taskCatalogSummary')
+  if (catalogMetaEl) catalogMetaEl.textContent = taskCatalogSummaryText()
+  const catalogStatusEl = $('settingsTaskCatalogStatus')
+  if (catalogStatusEl) {
+    const info = taskCatalogBusy
+      ? { cls: 'muted', text: '正在从 Tarkov.dev 获取最新 PvE 任务资料…' }
+      : taskCatalogNotice.text
+        ? taskCatalogNotice
+        : {
+            cls: 'muted',
+            text: desktopPrefs.taskCatalogAutoUpdate
+              ? '已开启启动自动检查（每 24 小时最多联网一次），也可随时手动更新。'
+              : '默认不静默联网，仅点击「更新资料」或开启自动检查时访问 Tarkov.dev。',
+          }
+    catalogStatusEl.className = 'sync-inline-status ' + info.cls
+    catalogStatusEl.textContent = info.text
+  }
+  const updateBtn = $('settingsTaskCatalogUpdate')
+  if (updateBtn) {
+    updateBtn.disabled = taskCatalogBusy
+    const lbl = updateBtn.querySelector('.btn-label')
+    if (lbl) lbl.textContent = taskCatalogBusy ? '更新中…' : '更新资料'
+  }
+  const resetBtn = $('settingsTaskCatalogReset')
+  if (resetBtn) {
+    resetBtn.hidden = taskCatalogMeta.source !== 'cache'
+    resetBtn.disabled = taskCatalogResetting
+  }
+}
+function applyTaskCatalog(catalog) {
+  if (!catalog || !Array.isArray(catalog.tasks) || !catalog.items || typeof catalog.items !== 'object') return false
+  const nextRev = Number.isFinite(catalog.revision) ? catalog.revision : 0
+  if (nextRev > 0 && nextRev <= taskCatalogMeta.revision) return false
+  tasks = catalog.tasks
+  items = catalog.items
+  byId = new Map(tasks.map((t) => [t.id, t]))
+  taskCatalogMeta = {
+    source: catalog.source === 'cache' ? 'cache' : 'bundle',
+    updatedAt: Number.isFinite(catalog.updatedAt) ? catalog.updatedAt : null,
+    revision: nextRev || taskCatalogMeta.revision + 1,
+  }
+  reference.updateCatalog()
+  renderApp()
+  if (dlg.open) {
+    if ($('taskrows')) {
+      renderRows()
+      updateTaskManualSyncBar()
+    } else if ($('taskstate') && expanded) {
+      if (document.activeElement === $('note')) {
+        detailNeedsRefresh = true
+      } else if (task(expanded)) {
+        detail(expanded, true)
+      } else {
+        taskList()
+      }
+    } else if ($('desktopPrefsBox') && !recordingHotkey) {
+      updateSettingsSyncSection()
+    }
+  }
+  return true
+}
 function taskList() {
   expanded = ''
   modal(
@@ -1189,7 +1571,7 @@ function taskList() {
         .join('') +
       '</select>' +
       btn('newtask', icon('plus', 16) + '自建任务', 'primary') +
-      '</div><div class="filters" id="filters"></div><div id="taskrows"></div>',
+      '</div><div id="taskSyncBar" class="task-sync-bar"></div><div class="filters" id="filters"></div><div id="taskrows"></div>',
     'wide tasks',
   )
   $('query').oninput = (e) => {
@@ -1200,6 +1582,7 @@ function taskList() {
     taskMap = e.target.value
     renderRows()
   }
+  updateTaskManualSyncBar()
   renderRows()
 }
 function renderRows() {
@@ -1262,6 +1645,7 @@ function detail(id, keep = false) {
   const t = task(id)
   if (!t) return
   expanded = id
+  detailNeedsRefresh = false
   const old = keep ? $('inside')?.scrollTop : 0,
     st = status(id)
   const stamp = state.log[id]?.stamp
@@ -1283,8 +1667,8 @@ function detail(id, keep = false) {
       '<p class="muted">' +
       (state.manual[id]?.status
         ? '手动标记'
-        : stamp
-          ? '来自 PvE 日志 · ' + stamp.slice(0, 16)
+        : typeof stamp === 'string' && stamp
+          ? '来自 PvE 日志 · ' + esc(stamp.slice(0, 16))
           : '未找到接取记录') +
       '。小目标手动记录，交付后再标为完成。</p>' +
       '<h3>任务目标　' +
@@ -1297,6 +1681,7 @@ function detail(id, keep = false) {
           const val = checked(t, g),
             full = val >= g.n
           const dots = [...new Set(g.points.map((a) => a[0]))]
+          const goalAttr = ' data-goal-id="' + esc(g.id) + '"'
           return (
             '<div class="goal"><div>' +
             btn(
@@ -1307,16 +1692,18 @@ function detail(id, keep = false) {
                 esc(g.name) +
                 '</span>',
               full ? 'checked' : '',
+              '',
+              goalAttr,
             ) +
             (g.n > 1
               ? '<div class="counter">' +
-                tool('change:' + i + ':-1', 'minus', '减少') +
+                tool('change:' + i + ':-1', 'minus', '减少', '', goalAttr) +
                 '<span>' +
-                val +
+                esc(val) +
                 ' / ' +
-                g.n +
+                esc(g.n) +
                 '</span>' +
-                tool('change:' + i + ':1', 'plus', '增加') +
+                tool('change:' + i + ':1', 'plus', '增加', '', goalAttr) +
                 '</div>'
               : '') +
             '</div>' +
@@ -1330,6 +1717,8 @@ function detail(id, keep = false) {
                     g.points.filter((p) => p[0] === k).length +
                     ' 个位置',
                   'textlink',
+                  '',
+                  goalAttr,
                 ),
               )
               .join('') +
@@ -1353,16 +1742,16 @@ function detail(id, keep = false) {
       '</textarea><div class="formactions">' +
       btn(
         'backlist',
-        returnTo === 'panel'
-          ? '回到地图'
-          : returnTo === 'stock'
-            ? '返回留物清单'
-            : returnTo === 'market'
-              ? '返回物品价值'
-              : '返回列表',
+        returnTo === 'panel' ? '回到地图' : '返回列表',
         'secondary',
       ) +
-      btn('complete', st === 'done' ? '改回进行中' : '已交付，标为完成', 'primary') +
+      btn(
+        'complete',
+        st === 'done' ? '改回进行中' : '已交付，标为完成',
+        'primary',
+        '',
+        ' data-next-status="' + (st === 'done' ? 'active' : 'done') + '"',
+      ) +
       '</div>' +
       (t.custom ? btn('removetask', '删除自建任务', 'textlink red') : ''),
   )
@@ -1370,14 +1759,23 @@ function detail(id, keep = false) {
     manual(id).note = e.target.value
     save()
   }
+  $('note').onblur = () => {
+    if (!detailNeedsRefresh || !dlg.open || !$('taskstate') || expanded !== id) return
+    detailNeedsRefresh = false
+    if (task(id)) detail(id, true)
+    else taskList()
+  }
   $('taskstate').onchange = (e) => setStatus(id, e.target.value)
   $('inside').scrollTop = old || 0
 }
-function refresh() {
-  save()
+function renderApp() {
   left()
   paint()
   topbar()
+}
+function refresh() {
+  save()
+  renderApp()
 }
 function setStatus(id, st) {
   const entry = manual(id)
@@ -1387,10 +1785,20 @@ function setStatus(id, st) {
   refresh()
   detail(id, true)
 }
-function tick(i, delta) {
-  const t = task(expanded),
-    g = t.goals[i],
-    m = manual(t.id)
+function resolveGoal(t, index, goalId) {
+  if (!t) return null
+  if (goalId) return t.goals.find((g) => g.id === goalId) || null
+  return t.goals[index] || null
+}
+function tick(i, delta, goalId = '') {
+  const t = task(expanded)
+  if (!t) return
+  const g = resolveGoal(t, i, goalId)
+  if (!g) {
+    detail(t.id, true)
+    return
+  }
+  const m = manual(t.id)
   const v = checked(t, g)
   setProgress(m, g, delta === 0 ? (v === g.n ? 0 : g.n) : v + delta)
   if (status(t.id) !== 'active') {
@@ -1416,8 +1824,134 @@ function addTask() {
       '</div>',
   )
 }
+function dataDirSourceLabel(source) {
+  if (source === 'portable') return '同级 data\\'
+  if (source === 'appdata') return 'AppData 回退'
+  return '自定义目录'
+}
+function eventToAccelerator(e) {
+  const mods = []
+  if (e.ctrlKey) mods.push('Ctrl')
+  if (e.altKey) mods.push('Alt')
+  if (e.shiftKey) mods.push('Shift')
+  if (e.metaKey) mods.push('Super')
+  const ignore = new Set([
+    'ControlLeft',
+    'ControlRight',
+    'AltLeft',
+    'AltRight',
+    'ShiftLeft',
+    'ShiftRight',
+    'MetaLeft',
+    'MetaRight',
+  ])
+  if (ignore.has(e.code)) return null
+  let keyToken = ''
+  if (/^Key([A-Z])$/.test(e.code)) keyToken = e.code.slice(3)
+  else if (/^Digit([0-9])$/.test(e.code)) keyToken = e.code.slice(5)
+  else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(e.code)) keyToken = e.code
+  else {
+    const special = {
+      Space: 'Space',
+      Tab: 'Tab',
+      Insert: 'Insert',
+      Delete: 'Delete',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right',
+      Backquote: '`',
+      Minus: '-',
+      Equal: '=',
+      BracketLeft: '[',
+      BracketRight: ']',
+      Backslash: '\\',
+      Semicolon: ';',
+      Quote: "'",
+      Comma: ',',
+      Period: '.',
+      Slash: '/',
+    }
+    keyToken = special[e.code] || ''
+  }
+  if (!keyToken) return null
+  const isFn = /^F([1-9]|1[0-9]|2[0-4])$/.test(keyToken)
+  if (!mods.length && !isFn) return null
+  return [...mods, keyToken].join('+')
+}
+function startHotkeyCapture() {
+  stopHotkeyCapture()
+  recordingHotkey = true
+  const statusEl = $('hotkeyHint')
+  const recBtn = document.querySelector('[data-act="hotkey-record"]')
+  if (recBtn) {
+    recBtn.classList.add('hotkey-recording')
+    recBtn.textContent = '请按下新快捷键（Esc 取消）'
+  }
+  if (statusEl) {
+    statusEl.className = 'muted'
+    statusEl.textContent = '请按下组合键（如 Alt+M、Ctrl+Shift+M）或 F1-F12 功能键…'
+  }
+  hotkeyCaptureHandler = async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.code === 'Escape') {
+      stopHotkeyCapture()
+      settings()
+      return
+    }
+    const accel = eventToAccelerator(e)
+    if (!accel) return
+    stopHotkeyCapture()
+    const res = await bridge.updatePrefs({ hotkey: accel, hotkeyEnabled: true })
+    if (res?.prefs) desktopPrefs = res.prefs
+    if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
+    settings()
+    if (res && !res.ok && $('hotkeyHint')) {
+      $('hotkeyHint').className = 'red'
+      $('hotkeyHint').textContent = res.error || '快捷键设置失败。'
+    }
+  }
+  window.addEventListener('keydown', hotkeyCaptureHandler, true)
+}
+function renderUpdateStatus() {
+  if (updateState.busy) return '<span class="muted">正在查询 GitHub Releases…</span>'
+  const r = updateState.result
+  if (!r) return '<span class="muted">离线模式默认不自动联网，仅点击时查询新版本。</span>'
+  if (r.status === 'update-available') {
+    return (
+      '<span class="green">发现新版本 v' +
+      esc(r.version) +
+      '</span> ' +
+      '<button class="textlink" data-act="ext" data-url="' +
+      esc(r.url) +
+      '">前往下载 ' +
+      icon('external-link', 14) +
+      '</button>'
+    )
+  }
+  if (r.status === 'up-to-date') {
+    return '<span class="green">当前已是最新版本（v' + esc(desktopMeta.version) + '）。</span>'
+  }
+  if (r.status === 'no-release') {
+    return '<span class="muted">仓库暂未发布正式版本，当前版本为 v' + esc(desktopMeta.version) + '。</span>'
+  }
+  return '<span class="red">' + esc(r.error || '检查更新失败，请稍后重试。') + '</span>'
+}
 function settings() {
   const last = result?.raid
+  const hkHint = !desktopPrefs.hotkeyEnabled
+    ? { cls: 'muted', text: '全局显隐快捷键已关闭。' }
+    : hotkeyStatus.registered
+      ? { cls: 'green', text: '已生效：按 ' + desktopPrefs.hotkey + ' 可随时隐藏或唤出窗口。' }
+      : {
+          cls: 'red',
+          text: hotkeyStatus.error || '快捷键 ' + desktopPrefs.hotkey + ' 注册失败，请更换组合键。',
+        }
   modal(
     '同步与设置',
     '<h3>本机 PvE 日志</h3><div class="tip">' +
@@ -1428,78 +1962,134 @@ function settings() {
             ? '已找到日志目录，含 ' + result.count + ' 组 PvE 记录。'
             : '没有找到游戏日志目录。') +
           (result.unreadable ? ' 有 ' + result.unreadable + ' 组无法读取。' : '')
-        : '本机读取服务未连接。') +
+        : '正在读取本机日志状态…') +
       (last
         ? '<br>最近战局　' + esc(maps[mapKey(last.key)]?.name || last.key) + ' · ' + last.stamp.slice(0, 16)
         : '') +
       '<br>' +
       btn('position', '截图文件夹与定位设置 ' + icon('arrow-right', 14), 'textlink') +
       '</span></div>' +
-      '<p>每 5 秒检查一次本机文件，按模式和时间识别接取、完成和失败。旧日志可能不完整。手动修正会保留，直到游戏写入更新的任务状态。</p>' +
-      btn('follow', icon(state.follow ? 'square-check' : 'square') + '新战局开始时自动切换 PvE 地图', 'row') +
-      '<h3>本地进度</h3><p>进度保存在当前浏览器。' +
-      (state.since
+      '<p>实时监听本机游戏日志与截图目录变化（并保留每 5 秒兜底检查），按模式和时间识别接取、完成和失败。旧日志可能不完整。手动修正会保留，直到游戏写入更新的任务状态。</p>' +
+      btn(
+        'follow',
+        '<span>新战局开始时自动切换 PvE 地图</span>' + icon(state.follow ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (state.follow ? 'on' : ''),
+      ) +
+      btn(
+        'pref:taskLogAutoRefresh',
+        '<div><strong>自动同步本机任务进度</strong><small>关闭后仅启动同步一次，运行期间点「刷新进度」手动同步；不影响战局切图与截图定位</small></div>' +
+          icon(desktopPrefs.taskLogAutoRefresh !== false ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.taskLogAutoRefresh !== false ? 'on' : ''),
+      ) +
+      '<div class="update-row"><div><strong>本机任务进度</strong><small id="settingsTaskLogStatus" class="sync-inline-status muted" role="status"></small></div>' +
+      btn(
+        'refresh-task-logs:settings',
+        icon('refresh-cw', 15) + '<span class="btn-label">刷新任务进度</span><i class="pending-dot" aria-hidden="true" hidden></i>',
+        'secondary',
+        '',
+        ' id="settingsTaskLogBtn"',
+      ) +
+      '</div>' +
+      '<h3>任务资料库（Tarkov.dev）</h3>' +
+      '<div class="update-row"><div><strong>PvE 任务与任务物品</strong><small id="taskCatalogSummary">' +
+      esc(taskCatalogSummaryText()) +
+      '</small></div><div class="update-actions">' +
+      btn(
+        'update-task-catalog',
+        icon('download', 15) + '<span class="btn-label">更新资料</span>',
+        'secondary',
+        '',
+        ' id="settingsTaskCatalogUpdate"',
+      ) +
+      btn(
+        'reset-task-catalog',
+        '恢复内置',
+        'textlink',
+        '恢复应用内置的任务资料',
+        ' id="settingsTaskCatalogReset"' + (taskCatalogMeta.source !== 'cache' ? ' hidden' : ''),
+      ) +
+      '</div></div>' +
+      btn(
+        'pref:taskCatalogAutoUpdate',
+        '<div><strong>启动时自动检查更新任务资料</strong><small>默认关闭；开启后启动时距上次成功更新满 24 小时才联网更新</small></div>' +
+          icon(desktopPrefs.taskCatalogAutoUpdate ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.taskCatalogAutoUpdate ? 'on' : ''),
+      ) +
+      '<p id="settingsTaskCatalogStatus" class="sync-inline-status muted" role="status"></p>' +
+      '<h3>桌面窗口与快捷键</h3><div id="desktopPrefsBox">' +
+      btn(
+        'pref:alwaysOnTop',
+        '<span>窗口置顶（始终保持在最前）</span>' +
+          icon(desktopPrefs.alwaysOnTop ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.alwaysOnTop ? 'on' : ''),
+      ) +
+      btn(
+        'pref:closeToTray',
+        '<span>关闭窗口时最小化到系统托盘</span>' +
+          icon(desktopPrefs.closeToTray ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.closeToTray ? 'on' : ''),
+      ) +
+      btn(
+        'pref:hotkeyEnabled',
+        '<span>启用全局显隐快捷键</span>' +
+          icon(desktopPrefs.hotkeyEnabled ? 'square-check' : 'square', 19),
+        'row locate-opt ' + (desktopPrefs.hotkeyEnabled ? 'on' : ''),
+      ) +
+      '<div class="hotkey-row">' +
+      '<span class="hotkey-key" id="hotkeyValue">' +
+      esc(desktopPrefs.hotkey || 'Alt+M') +
+      '</span>' +
+      btn('hotkey-record', icon('keyboard', 16) + '修改快捷键', 'secondary') +
+      (desktopPrefs.hotkey !== 'Alt+M' ? btn('hotkey-reset', '恢复 Alt+M', 'textlink') : '') +
+      '</div><p id="hotkeyHint" class="' +
+      hkHint.cls +
+      '" role="status">' +
+      esc(hkHint.text) +
+      '</p></div>' +
+      '<h3>本地存档与数据目录</h3>' +
+      (boot?.readError
+        ? '<div class="warn-banner" role="alert">检测到 state.json 读取受限（' +
+          esc(boot.readError) +
+          '），已阻止自动覆写以保护原存档。解除锁定或权限问题后可重新读取，或导入备份覆盖。<div class="warn-actions">' +
+          btn('reload-state', '重新读取存档', 'textlink') +
+          btn('open-data-dir', '打开数据文件夹', 'textlink') +
+          '</div></div>'
+        : '') +
+      (!boot?.readError && saveError
+        ? '<div class="warn-banner" id="saveErrorBanner" role="alert">本地存档尚未保存（' +
+          esc(saveError) +
+          '）。建议先导出备份或检查磁盘权限后重试。<div class="warn-actions">' +
+          btn('retry-save', '重试保存', 'textlink') +
+          btn('export', '立即导出备份', 'textlink') +
+          '</div></div>'
+        : '') +
+      '<div class="desktop-path"><div><span class="path-tag">' +
+      esc(dataDirSourceLabel(desktopMeta.dataDirSource)) +
+      '</span><code id="dataDirPath">' +
+      esc(desktopMeta.dataDir) +
+      '</code></div>' +
+      btn('open-data-dir', icon('folder-open', 16) + '打开数据文件夹', 'secondary') +
+      '</div>' +
+      '<p>进度自动保存在本机数据目录的 state.json（100% 兼容旧网页导出的第 1 版 JSON 备份）。' +
+      (typeof state.since === 'string' && state.since
         ? '只同步 ' + esc(state.since.slice(0, 16)) + ' 后的新记录。'
         : '默认读取所有可用 PvE 历史。') +
-      ' 新档建议先导出备份。</p>' +
+      '</p>' +
       '<div class="formactions">' +
       btn('export', icon('download') + '导出备份', 'secondary') +
       btn('import', icon('upload') + '导入备份', 'secondary') +
-      '</div><input id="backup" hidden type="file" accept=".json">' +
+      '</div>' +
       btn('reset', '从新档开始记录', 'textlink') +
-      '　' +
-      btn('credits', '数据来源与说明', 'textlink'),
+      '<h3>版本与更新</h3><div class="update-row"><div><strong>Tarkov-Guide</strong><small id="appVersion">当前版本 v' +
+      esc(desktopMeta.version) +
+      '</small></div>' +
+      btn('check-update', icon('refresh-cw', 16) + '检查更新', 'secondary') +
+      '</div><p id="updateStatus" role="status">' +
+      renderUpdateStatus() +
+      '</p>' +
+      btn('credits', '数据来源与许可说明', 'textlink'),
   )
-  $('backup').onchange = async (e) => {
-    const file = e.target.files[0]
-    if (!file) return
-    try {
-      const data = JSON.parse(await file.text())
-      if (
-        data.format !== 1 ||
-        !Array.isArray(data.state.custom) ||
-        !Array.isArray(data.state.pins) ||
-        !data.state.log ||
-        !data.state.manual ||
-        !data.state.layers
-      )
-        throw Error()
-      for (const t of data.state.custom) {
-        if (
-          !/^manual-[a-f0-9-]+$/.test(t.id) ||
-          !t.custom ||
-          typeof t.name !== 'string' ||
-          !Array.isArray(t.goals) ||
-          t.goals.some((g) => g.n !== 1 || g.points.length) ||
-          !Array.isArray(t.maps) ||
-          t.maps.some((k) => !Object.hasOwn(maps, k))
-        )
-          throw Error()
-      }
-      for (const id of [...Object.keys(data.state.log), ...Object.keys(data.state.manual)]) {
-        if (!/^(?:manual-)?[a-f0-9-]+$/.test(id) || !Object.hasOwn(statusNames, statusOf(data.state, id)))
-          throw Error()
-      }
-      await reference.validate(data.state.hideout)
-      if (!confirm('用此备份覆盖当前浏览器进度？')) return
-      state = { ...defaults(), ...data.state }
-      state.locate = Object.assign(
-        defaultLocate(),
-        data.state.locate && typeof data.state.locate === 'object'
-          ? Object.fromEntries(
-              ['heading', 'trail', 'autoFloor']
-                .filter((k) => typeof data.state.locate[k] === 'boolean')
-                .map((k) => [k, data.state.locate[k]]),
-            )
-          : {},
-      )
-      delete state.learned
-      save()
-      location.reload()
-    } catch {
-      alert('备份无效，请选择本工具导出的 JSON 文件。')
-    }
-  }
+  updateSettingsSyncSection()
 }
 function credits() {
   const links = [
@@ -1511,7 +2101,6 @@ function credits() {
     ['日志事件参考 · TarkovMonitor', 'https://github.com/the-hideout/TarkovMonitor'],
     ['Tarkov.dev · 物品名称与缩略图', 'https://tarkov.dev/items'],
     ['Tarkov.dev · PvE 报价、弹药与护甲', 'https://json.tarkov.dev/pve/items'],
-    ['Tarkov.dev · PvE 藏身处升级', 'https://json.tarkov.dev/pve/hideout'],
     ['进度记录参考 · TarkovTracker', 'https://tarkovtracker.org/'],
     ['中文地图参考 · Tarkov Task Map', 'https://tarkovtaskmap.github.io/zh/'],
     [
@@ -1524,25 +2113,25 @@ function credits() {
   ]
   modal(
     '数据来源与说明',
-    '<p>非官方中文地图与任务工具。仅供个人非商业使用。地图做了中文标注、配色、转向和楼层显示调整，SVG 衍生图沿用 CC BY-NC-SA 4.0。实验室与迷宫底图来自 Tarkov.dev，破冰船来自 TarkovBOT.eu。</p><p>任务是 PvE 数据快照，未包含全部剧情分支与随机任务。留物清单的数量根据手动记录计算。危险区标注可能不全。每局请以游戏内的出口、条件和倒计时为准。</p>' +
+    '<p>非官方中文地图与任务工具。仅供个人非商业使用。地图做了中文标注、配色、转向和楼层显示调整，SVG 衍生图沿用 CC BY-NC-SA 4.0。实验室与迷宫底图来自 Tarkov.dev，破冰船来自 TarkovBOT.eu。</p><p>任务是 PvE 数据快照，未包含全部剧情分支与随机任务。危险区标注可能不全。每局请以游戏内的出口、条件和倒计时为准。</p>' +
       links
-        .map(
-          ([name, url]) =>
-            '<a class="row" target="_blank" rel="noreferrer" href="' +
-            url +
-            '">' +
-            name +
-            icon('external-link', 15) +
-            '</a>',
+        .map(([name, url]) =>
+          url.startsWith('https://')
+            ? '<button class="row" data-act="ext" data-url="' +
+              esc(url) +
+              '">' +
+              esc(name) +
+              icon('external-link', 15) +
+              '</button>'
+            : btn('license:' + url, esc(name) + icon('file-text', 15), 'row'),
         )
         .join(''),
   )
 }
 
-function dispatch(a) {
+function dispatch(a, triggerEl = null) {
   const [cmd, id, arg] = a.split(':')
   hideBubble()
-  if (cmd.startsWith('stock-')) return stock.action(a)
   if (cmd === 'folder') return folders.action(id)
   if (cmd === 'ref') return reference.action(...a.split(':').slice(1))
   switch (cmd) {
@@ -1729,8 +2318,6 @@ function dispatch(a) {
       break
     case 'backlist':
       if (returnTo === 'panel') dlg.close()
-      else if (returnTo === 'stock') stock.show(true)
-      else if (returnTo === 'market') reference.restore()
       else taskList()
       break
     case 'newtask':
@@ -1765,33 +2352,56 @@ function dispatch(a) {
       setStatus(tid, 'active')
       break
     }
-    case 'removetask':
-      if (confirm('删除这条自建任务及笔记？')) {
-        state.custom = state.custom.filter((t) => t.id !== expanded)
-        delete state.manual[expanded]
-        state.pins = state.pins.filter((k) => k !== expanded)
+    case 'removetask': {
+      const targetId = expanded
+      void (async () => {
+        const ok = await appConfirm('删除这条自建任务及笔记？', {
+          title: '删除自建任务',
+          confirmText: '删除',
+          danger: true,
+        })
+        if (!ok) return
+        state.custom = state.custom.filter((t) => t.id !== targetId)
+        delete state.manual[targetId]
+        state.pins = state.pins.filter((k) => k !== targetId)
         refresh()
         taskList()
-      }
+      })()
       break
+    }
     case 'pin':
       state.pins = state.pins.includes(id) ? state.pins.filter((v) => v !== id) : [id, ...state.pins]
       refresh()
       detail(id, true)
       break
     case 'tick':
-      tick(+id, 0)
+      tick(+id, 0, triggerEl?.dataset.goalId || '')
       break
     case 'change':
-      tick(+id, +arg)
+      tick(+id, +arg, triggerEl?.dataset.goalId || '')
       break
-    case 'complete':
-      setStatus(expanded, status(expanded) === 'done' ? 'active' : 'done')
+    case 'complete': {
+      const nextStatus = triggerEl?.dataset.nextStatus
+      const target = nextStatus === 'done' || nextStatus === 'active'
+        ? nextStatus
+        : status(expanded) === 'done'
+          ? 'active'
+          : 'done'
+      setStatus(expanded, target)
       break
+    }
     case 'showgoal': {
       const t = task(expanded),
-        g = t.goals[+id],
-        points = g.points.filter((p) => p[0] === arg)
+        g = resolveGoal(t, +id, triggerEl?.dataset.goalId || '')
+      if (!t || !g) {
+        if (t) detail(t.id, true)
+        break
+      }
+      const points = g.points.filter((p) => p[0] === arg)
+      if (!points.length) {
+        detail(t.id, true)
+        break
+      }
       if (!pinned(t)) state.pins.push(t.id)
       state.layers.tasks = true
       dlg.close()
@@ -1808,45 +2418,239 @@ function dispatch(a) {
       })
       break
     }
-    case 'stock':
-      stock.show()
+    case 'refresh-task-logs':
+      void manualRefreshTaskLogs(id || 'modal')
+      break
+    case 'update-task-catalog':
+      void triggerTaskCatalogUpdate()
+      break
+    case 'reset-task-catalog':
+      void triggerTaskCatalogReset()
       break
     case 'market':
-    case 'hideout':
     case 'equipment':
       reference.show(cmd)
       break
     case 'settings':
       settings()
       break
+    case 'toggle-pin':
+      void (async () => {
+        const res = await bridge.updatePrefs({ alwaysOnTop: !desktopPrefs.alwaysOnTop })
+        if (res?.prefs) desktopPrefs = res.prefs
+        if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
+        updatePinButton()
+        toast(desktopPrefs.alwaysOnTop ? '已开启窗口置顶' : '已取消窗口置顶')
+      })()
+      break
+    case 'pref':
+      void (async () => {
+        if (
+          !['alwaysOnTop', 'closeToTray', 'hotkeyEnabled', 'taskLogAutoRefresh', 'taskCatalogAutoUpdate'].includes(
+            id,
+          )
+        )
+          return
+        const nextVal = !(id === 'taskLogAutoRefresh' ? desktopPrefs.taskLogAutoRefresh !== false : desktopPrefs[id])
+        const res = await bridge.updatePrefs({ [id]: nextVal })
+        if (res?.prefs) desktopPrefs = Object.assign({}, desktopPrefs, res.prefs)
+        if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
+        updatePinButton()
+        if (id === 'taskLogAutoRefresh') {
+          lastSyncNoticeSource = 'log'
+          taskLogNotice = {
+            text: nextVal ? '已切换为日志自动同步' : '已切换为日志手动刷新（启动时同步一次）',
+            cls: 'muted',
+          }
+          if (nextVal) void sync({ forceTasks: true })
+          else {
+            updateTaskManualSyncBar()
+            if (dlg.open && $('desktopPrefsBox')) settings()
+          }
+        } else if (dlg.open && $('desktopPrefsBox')) {
+          settings()
+        }
+      })()
+      break
+    case 'hotkey-record':
+      if (recordingHotkey) {
+        stopHotkeyCapture()
+        settings()
+      } else {
+        startHotkeyCapture()
+      }
+      break
+    case 'hotkey-reset':
+      void (async () => {
+        const res = await bridge.updatePrefs({ hotkey: 'Alt+M', hotkeyEnabled: true })
+        if (res?.prefs) desktopPrefs = res.prefs
+        if (res?.hotkeyStatus) hotkeyStatus = res.hotkeyStatus
+        if (dlg.open && $('desktopPrefsBox')) settings()
+      })()
+      break
+    case 'open-data-dir':
+      void (async () => {
+        const res = await bridge.openDataDir()
+        if (res && !res.ok) toast('无法打开数据文件夹：' + res.error)
+      })()
+      break
+    case 'check-update':
+      void (async () => {
+        if (updateState.busy) return
+        updateState = { busy: true, result: null }
+        if ($('updateStatus')) $('updateStatus').innerHTML = renderUpdateStatus()
+        try {
+          const res = await bridge.checkUpdate()
+          updateState = { busy: false, result: res }
+        } catch {
+          updateState = {
+            busy: false,
+            result: { status: 'error', version: '', url: '', error: '检查更新失败，请检查网络连接。' },
+          }
+        }
+        if ($('updateStatus')) $('updateStatus').innerHTML = renderUpdateStatus()
+      })()
+      break
+    case 'ext': {
+      const targetUrl = triggerEl?.dataset.url
+      if (targetUrl) void bridge.openExternal(targetUrl)
+      break
+    }
+    case 'license':
+      void (async () => {
+        try {
+          const res = await bridge.readLicense(id)
+          modal(
+            btn('credits', icon('arrow-left'), 'square', '返回说明') + esc(res.name),
+            '<pre class="license-text">' + esc(res.text) + '</pre>',
+            'wide',
+          )
+        } catch {
+          toast('无法读取许可文件。')
+        }
+      })()
+      break
     case 'follow':
       state.follow = !state.follow
       save()
       settings()
       break
-    case 'export': {
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ format: 1, state })], { type: 'application/json' }),
-      )
-      link.download = 'Tarkov-PvE-' + localStamp().slice(0, 10) + '.json'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 3000)
+    case 'reload-state':
+      void (async () => {
+        syncFrozen = true
+        clearTimeout(syncTimer)
+        requestId++
+        try {
+          const res = await bridge.reloadState()
+          if (res?.ok) {
+            location.reload()
+            return
+          }
+          syncFrozen = false
+          void sync()
+          await appAlert(res?.error || '仍无法读取 state.json，请检查文件占用或权限。', { title: '读取失败' })
+        } catch (err) {
+          syncFrozen = false
+          void sync()
+          await appAlert(err?.message || '仍无法读取 state.json，请检查文件占用或权限。', { title: '读取失败' })
+        }
+      })()
       break
-    }
+    case 'retry-save':
+      void (async () => {
+        if (boot?.readError) return
+        try {
+          const saved = await bridge.saveState(state)
+          if (!saved?.ok) {
+            setSaveError(saved?.error || '写入本地存档失败。')
+            return
+          }
+          const flushed = await bridge.flushState()
+          if (!flushed?.ok) {
+            setSaveError(flushed?.error || '写入本地存档失败。')
+            return
+          }
+          saveSeq++
+          setSaveError('')
+          toast('本地存档已保存')
+        } catch (err) {
+          setSaveError(err?.message || '写入本地存档失败。')
+        }
+      })()
+      break
+    case 'export':
+      void (async () => {
+        try {
+          const res = await bridge.exportBackup(state)
+          if (res?.cancelled) return
+          if (res && res.ok === false) {
+            await appAlert(res.error || '导出备份失败，请检查目标目录写入权限。', { title: '导出失败' })
+            return
+          }
+          toast('已导出备份文件')
+        } catch {
+          await appAlert('导出备份失败，请检查目标目录写入权限。', { title: '导出失败' })
+        }
+      })()
+      break
     case 'import':
-      $('backup').click()
+      void (async () => {
+        let froze = false
+        try {
+          const res = await bridge.importBackup()
+          if (!res || res.cancelled) return
+          if (!res.ok) {
+            await appAlert(res.error || '备份无效，请选择本工具导出的 JSON 文件。', { title: '备份无效' })
+            return
+          }
+          const ok = await appConfirm('用此备份覆盖当前本机进度？', {
+            title: '确认导入备份',
+            confirmText: '覆盖并恢复',
+          })
+          if (!ok) return
+          const nextState = { ...defaults(), ...res.state }
+          nextState.locate = Object.assign(defaultLocate(), res.state.locate || {})
+          delete nextState.learned
+          delete nextState.hideout
+          syncFrozen = true
+          froze = true
+          clearTimeout(syncTimer)
+          requestId++
+          await saveNow(nextState)
+          state = nextState
+          location.reload()
+        } catch (err) {
+          if (froze) {
+            syncFrozen = false
+            void sync()
+            await appAlert(err?.message || '写入本地存档失败，原存档未被修改。', { title: '导入失败' })
+          } else {
+            await appAlert('备份无效，请选择本工具导出的 JSON 文件。', { title: '备份无效' })
+          }
+        }
+      })()
       break
     case 'reset':
-      if (
-        confirm(
-          '从现在开始记录？这将清除本浏览器中的进度、笔记和自建任务，并忽略此刻之前的日志。建议先导出备份。',
+      void (async () => {
+        const ok = await appConfirm(
+          '从现在开始记录？这将清除本机保存的进度、笔记和自建任务，并忽略此刻之前的日志。建议先导出备份。',
+          { title: '从新档开始记录', confirmText: '确认重置', danger: true },
         )
-      ) {
-        state = { ...defaults(), since: localStamp() }
-        save()
-        location.reload()
-      }
+        if (!ok) return
+        const nextState = { ...defaults(), since: localStamp() }
+        syncFrozen = true
+        clearTimeout(syncTimer)
+        requestId++
+        try {
+          await saveNow(nextState)
+          state = nextState
+          location.reload()
+        } catch (err) {
+          syncFrozen = false
+          void sync()
+          await appAlert(err?.message || '写入本地存档失败，原存档未被修改。', { title: '重置失败' })
+        }
+      })()
       break
     case 'credits':
       credits()
@@ -1887,7 +2691,7 @@ grid.addEventListener(
 document.addEventListener('click', (e) => {
   if (stopClick) return
   const b = e.target.closest('button')
-  if (b?.dataset.act) dispatch(b.dataset.act)
+  if (b?.dataset.act) dispatch(b.dataset.act, b)
   else if (b?.dataset.mark !== undefined) {
     const mark = marks[+b.dataset.mark]
     if (mark.action.startsWith('exit:') && tab === 'exits') dispatch(mark.action)
@@ -1901,94 +2705,287 @@ document.addEventListener('keydown', (e) => {
   if (dlg.open) return
   if (e.key === 'Escape') hideBubble()
 })
-async function sync() {
+function applyTaskEventsFrom(data, { explicitFeedback = false, feedbackSource = '' } = {}) {
+  const prevPending = pendingTaskLogCount
+  const mergedCount = countPendingLogChanges(state, data?.tasks)
+  const changed = mergeLog(state, data?.tasks || {})
+  pendingTaskLogCount = 0
+  lastTaskLogSyncAt = Date.now()
+  if (!initialTaskLogSynced) {
+    initialTaskLogSynced = true
+    void bridge.markInitialTaskSync?.().catch(() => {})
+  }
+  if (changed) {
+    state.pins = state.pins.filter((id) => status(id) !== 'done')
+    refresh()
+    if (dlg.open && $('taskrows')) renderRows()
+    if (dlg.open && $('refList')) reference.sync()
+    if (dlg.open && $('taskstate')) {
+      if (document.activeElement === $('note')) {
+        detailNeedsRefresh = true
+      } else if (task(expanded)) {
+        detail(expanded, true)
+      }
+    }
+  } else if (prevPending > 0 && tab === 'goals') {
+    left()
+  }
+  if (explicitFeedback) {
+    let msg, cls
+    if (!data?.logsFound) {
+      msg = '未找到游戏日志目录，无法读取任务进度'
+      cls = 'red'
+    } else if (mergedCount > 0) {
+      msg = '已同步 ' + mergedCount + ' 项任务进度'
+      cls = 'green'
+    } else if (data.unreadable > 0) {
+      msg = '任务进度已是最新（有 ' + data.unreadable + ' 组日志无法读取）'
+      cls = 'gold'
+    } else {
+      msg = '任务进度已是最新'
+      cls = 'muted'
+    }
+    lastSyncNoticeSource = 'log'
+    taskLogNotice = {
+      text: msg + ' · ' + formatClock(lastTaskLogSyncAt),
+      cls,
+    }
+    if (feedbackSource === 'sidebar' && !dlg.open) toast(msg)
+  }
+}
+
+function applyStatus(envelope, { forceTasks = false, feedbackSource = '' } = {}) {
+  if (syncFrozen || !envelope) return
+  const seq = Number.isFinite(envelope?.seq) ? envelope.seq : 0
+  const data = envelope && Object.hasOwn(envelope, 'data') ? envelope.data : envelope
+  if (!data) return
+  if (seq > 0 && seq < lastStatusSeq) {
+    if (forceTasks && result) {
+      applyTaskEventsFrom(result, { explicitFeedback: true, feedbackSource })
+      topbar()
+      updateTaskManualSyncBar()
+      updateSettingsSyncSection()
+    }
+    return
+  }
+  if (seq > lastStatusSeq) lastStatusSeq = seq
+
+  const newFolder = result && data.shotConfig?.custom !== result.shotConfig?.custom
+  if (newFolder || (lastRaid && !data.raid)) {
+    lastShot = 0
+    trailCutoff = 0
+    if (!data.raid) lastRaid = ''
+    let changedView = false
+    if (position?.automatic) {
+      position = null
+      changedView = true
+    }
+    if (trail.length && (newFolder || trailMode === 'auto' || !data.raid)) {
+      trail = []
+      trailMode = ''
+      changedView = true
+    }
+    if (changedView) {
+      hideBubble()
+      mapTools()
+      paint()
+    }
+  }
+  result = data
+
+  const autoEnabled = desktopPrefs.taskLogAutoRefresh !== false
+  const isStartupFirstSync = !initialTaskLogSynced
+  if (forceTasks || autoEnabled || isStartupFirstSync) {
+    applyTaskEventsFrom(data, { explicitFeedback: forceTasks, feedbackSource })
+  } else {
+    const prevPending = pendingTaskLogCount
+    pendingTaskLogCount = countPendingLogChanges(state, data.tasks)
+    if (prevPending !== pendingTaskLogCount && tab === 'goals') left()
+  }
+
+  const raid = data.raid,
+    k = mapKey(raid?.key),
+    isFresh = recentRaid(raid)
+  if (lastRaid !== raid?.stamp && raid && data.mode === 'pve') {
+    lastShot = 0
+    trailCutoff = 0
+    if (isFresh && state.follow && k) setMap(k)
+    else if (lastRaid && (position || trail.length)) {
+      position = null
+      trail = []
+      trailMode = ''
+      mapTools()
+      paint()
+    }
+    lastRaid = raid.stamp
+  }
+  if (data.shot && data.shot.time > lastShot && key === k && isFresh && data.mode === 'pve') {
+    lastShot = data.shot.time
+    const batch = Array.isArray(data.shots) && data.shots.length ? data.shots : [data.shot]
+    const valid = batch.filter((s) => s.time > trailCutoff && inMap([s.x, s.z]))
+    const endpoint = valid.at(-1)
+    if (endpoint) {
+      const useBatch = Array.isArray(data.shots) && data.shots.length > 0
+      if (useBatch) syncTrail(valid)
+      else if (trailMode === 'manual') trail = []
+      trailMode = 'auto'
+      setShotPosition(
+        [endpoint.x, endpoint.y, endpoint.z],
+        new Date(endpoint.time).toLocaleTimeString('zh-CN'),
+        true,
+        endpoint.q || null,
+        useBatch,
+      )
+      if (dlg.open && $('shotHint')) $('shotHint').textContent = ''
+    } else if (data.shot.time > trailCutoff) {
+      toast('坐标超出当前地图，请先核对地图名称。')
+    }
+  }
+  topbar()
+  updateShotDialog()
+  updateTaskManualSyncBar()
+  updateSettingsSyncSection()
+}
+
+async function manualRefreshTaskLogs(source = 'modal') {
+  if (syncFrozen || taskLogBusy) return
+  taskLogBusy = true
+  if (tab === 'goals') left()
+  updateTaskManualSyncBar()
+  updateSettingsSyncSection()
+  try {
+    const envelope = await bridge.getStatus()
+    if (syncFrozen) return
+    applyStatus(envelope, { forceTasks: true, feedbackSource: source })
+  } catch {
+    lastSyncNoticeSource = 'log'
+    taskLogNotice = { text: '读取本机游戏日志失败，请稍后重试。', cls: 'red' }
+    if (source === 'sidebar' && !dlg.open) toast(taskLogNotice.text)
+  } finally {
+    taskLogBusy = false
+    if (tab === 'goals') left()
+    updateTaskManualSyncBar()
+    updateSettingsSyncSection()
+  }
+}
+
+async function triggerTaskCatalogUpdate() {
+  if (taskCatalogBusy) return
+  taskCatalogBusy = true
+  lastSyncNoticeSource = 'catalog'
+  taskCatalogNotice = { text: '正在从 Tarkov.dev 更新任务资料…', cls: 'muted' }
+  updateTaskManualSyncBar()
+  updateSettingsSyncSection()
+  try {
+    const res = await bridge.updateTaskCatalog()
+    if (!res?.ok) {
+      if (res?.code === 'RESET_SUPERSEDED') {
+        taskCatalogNotice = {
+          text: taskCatalogMeta.source === 'bundle' ? '已恢复内置任务资料，本次更新已取消。' : '本次任务资料更新已取消。',
+          cls: 'muted',
+        }
+      } else {
+        taskCatalogNotice = {
+          text: (res?.error || '更新失败，保留本地任务资料') + ' · ' + taskCatalogSummaryText(),
+          cls: 'red',
+        }
+      }
+      return
+    }
+    if (res.catalog) applyTaskCatalog(res.catalog)
+    taskCatalogNotice = {
+      text: '任务资料已更新（' + tasks.length + ' 项）· ' + formatClock(Date.now()),
+      cls: 'green',
+    }
+  } catch {
+    taskCatalogNotice = {
+      text: '更新失败，保留本地任务资料 · ' + taskCatalogSummaryText(),
+      cls: 'red',
+    }
+  } finally {
+    taskCatalogBusy = false
+    updateTaskManualSyncBar()
+    updateSettingsSyncSection()
+  }
+}
+
+async function triggerTaskCatalogReset() {
+  if (taskCatalogResetting) return
+  const ok = await appConfirm('恢复为应用内置的任务资料？本地任务进度、笔记、固定与自建任务不受影响。', {
+    title: '恢复内置任务资料',
+    confirmText: '恢复内置',
+  })
+  if (!ok) return
+  taskCatalogResetting = true
+  lastSyncNoticeSource = 'catalog'
+  updateTaskManualSyncBar()
+  updateSettingsSyncSection()
+  try {
+    const res = await bridge.resetTaskCatalog()
+    if (!res?.ok) {
+      taskCatalogNotice = { text: res?.error || '恢复内置任务资料失败。', cls: 'red' }
+      return
+    }
+    if (res.catalog) applyTaskCatalog(res.catalog)
+    taskCatalogNotice = {
+      text: '已恢复内置任务资料（' + tasks.length + ' 项）',
+      cls: 'green',
+    }
+  } catch {
+    taskCatalogNotice = { text: '恢复内置任务资料失败。', cls: 'red' }
+  } finally {
+    taskCatalogResetting = false
+    updateTaskManualSyncBar()
+    updateSettingsSyncSection()
+  }
+}
+
+async function sync({ forceTasks = false } = {}) {
+  if (syncFrozen) return
   clearTimeout(syncTimer)
   const id = ++requestId
   try {
-    const data = await json('api/status')
-    if (id !== requestId) return
-    const newFolder = result && data.shotConfig?.custom !== result.shotConfig?.custom
-    if (newFolder || (lastRaid && !data.raid)) {
-      lastShot = 0
-      trailCutoff = 0
-      if (!data.raid) lastRaid = ''
-      let changedView = false
-      if (position?.automatic) {
-        position = null
-        changedView = true
-      }
-      if (trail.length && (newFolder || trailMode === 'auto' || !data.raid)) {
-        trail = []
-        trailMode = ''
-        changedView = true
-      }
-      if (changedView) {
-        hideBubble()
-        mapTools()
-        paint()
-      }
-    }
-    result = data
-    const changed = mergeLog(state, data.tasks)
-    if (changed) {
-      state.pins = state.pins.filter((id) => status(id) !== 'done')
-      refresh()
-      if (dlg.open && $('taskrows')) renderRows()
-      if (dlg.open && $('stockRows')) stock.render()
-      if (dlg.open && $('refList')) reference.sync()
-      if (dlg.open && $('taskstate') && document.activeElement !== $('note')) detail(expanded, true)
-    }
-    const raid = data.raid,
-      k = mapKey(raid?.key),
-      isFresh = recentRaid(raid)
-    if (lastRaid !== raid?.stamp && raid && data.mode === 'pve') {
-      trailCutoff = 0
-      if (isFresh && state.follow && k) setMap(k)
-      else if (lastRaid && (position || trail.length)) {
-        position = null
-        trail = []
-        trailMode = ''
-        mapTools()
-        paint()
-      }
-      lastRaid = raid.stamp
-    }
-    if (data.shot && data.shot.time > lastShot && key === k && isFresh) {
-      lastShot = data.shot.time
-      const batch = Array.isArray(data.shots) && data.shots.length ? data.shots : [data.shot]
-      const valid = batch.filter((s) => s.time > trailCutoff && inMap([s.x, s.z]))
-      const endpoint = valid.at(-1)
-      if (endpoint) {
-        const useBatch = Array.isArray(data.shots) && data.shots.length > 0
-        if (useBatch) syncTrail(valid)
-        else if (trailMode === 'manual') trail = []
-        trailMode = 'auto'
-        setShotPosition(
-          [endpoint.x, endpoint.y, endpoint.z],
-          new Date(endpoint.time).toLocaleTimeString('zh-CN'),
-          true,
-          endpoint.q || null,
-          useBatch,
-        )
-        if (dlg.open && $('shotHint')) $('shotHint').textContent = ''
-      } else if (data.shot.time > trailCutoff) {
-        toast('坐标超出当前地图，请先核对地图名称。')
-      }
-    }
+    const envelope = await bridge.getStatus()
+    if (syncFrozen || id !== requestId) return
+    applyStatus(envelope, { forceTasks })
   } catch (err) {
     if (id !== requestId) return
     result = null
     console.warn('同步暂不可用', err)
+    topbar()
+    updateShotDialog()
   }
-  topbar()
-  updateShotDialog()
-  syncTimer = setTimeout(sync, 5000)
+  if (!syncFrozen) syncTimer = setTimeout(() => void sync(), 5000)
 }
-setMap(key)
+initialized = true
+setMap(key, false)
 topbar()
+if (queuedCatalog) {
+  applyTaskCatalog(queuedCatalog)
+  queuedCatalog = null
+}
+if (queuedStatus) {
+  applyStatus(queuedStatus)
+  queuedStatus = null
+}
 new ResizeObserver(() => {
   contours()
   fit()
   hideBubble()
 }).observe(grid)
 sync()
+if (boot?.corruptBackup) {
+  void appAlert(
+    '检测到本地存档 state.json 已损坏，原文件已保留为「' +
+      boot.corruptBackup +
+      '」。当前已以空进度启动，可在设置中打开数据目录查看或导入历史备份。',
+    { title: '本地存档已保护隔离' },
+  )
+} else if (boot?.readError) {
+  void appAlert(
+    '无法读取本地存档 state.json（' +
+      boot.readError +
+      '）。为防止覆盖原文件，本次已暂停自动保存，请检查数据目录权限。',
+    { title: '存档读取受限' },
+  )
+}
