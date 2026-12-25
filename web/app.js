@@ -431,7 +431,9 @@ bridge.onPrefsChanged(({ prefs, hotkeyStatus: nextStatus }) => {
   updateOverlayButton()
   updateTaskManualSyncBar()
   if (initialized && prefs && Object.hasOwn(prefs, 'onlineTaskGuides')) refreshTaskGuideViews()
-  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey) settings()
+  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey && document.activeElement?.id !== 'settingsOverlayOpacity') {
+    settings()
+  }
   if (!prevAuto && desktopPrefs.taskLogAutoRefresh !== false && initialized) {
     void sync({ forceTasks: true })
   }
@@ -441,7 +443,9 @@ bridge.onOverlayStateChanged?.((ov) => {
   if (typeof ov?.clickThrough === 'boolean') desktopPrefs.overlayClickThrough = ov.clickThrough
   if (Number.isFinite(ov?.opacity)) desktopPrefs.overlayOpacity = ov.opacity
   updateOverlayButton()
-  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey) settings()
+  if (dlg.open && $('desktopPrefsBox') && !recordingHotkey && document.activeElement?.id !== 'settingsOverlayOpacity') {
+    settings()
+  }
 })
 function modal(title, html, cls = '', scope = '') {
   stopHotkeyCapture()
@@ -1924,6 +1928,13 @@ function renderUpdateStatus() {
   return '<span class="red">' + esc(r.error || '检查更新失败，请稍后重试。') + '</span>'
 }
 function settings() {
+  const alreadyOpen = dlg.open && Boolean($('desktopPrefsBox'))
+  const prevScrollTop = alreadyOpen ? $('inside')?.scrollTop || 0 : 0
+  const activeEl = alreadyOpen && dlg.contains(document.activeElement) ? document.activeElement : null
+  const activeAct = activeEl?.dataset?.act || ''
+  const activeId = activeEl?.id || ''
+  const logEditorOpen = alreadyOpen && $('logFolderEditor') ? !$('logFolderEditor').hidden : false
+  const logInputVal = logEditorOpen ? $('logFolderPath')?.value || '' : ''
   const last = result?.raid
   const hkHint = hotkeySlotStatus('main')
   const ovHkHint = hotkeySlotStatus('overlay')
@@ -2141,6 +2152,10 @@ function settings() {
       btn('credits', '数据来源与许可说明', 'textlink'),
   )
   updateSettingsSyncSection()
+  if (logEditorOpen && $('logFolderEditor')) {
+    $('logFolderEditor').hidden = false
+    if ($('logFolderPath')) $('logFolderPath').value = logInputVal
+  }
   const opacitySlider = $('settingsOverlayOpacity')
   if (opacitySlider) {
     opacitySlider.oninput = (e) => {
@@ -2149,6 +2164,17 @@ function settings() {
       desktopPrefs.overlayOpacity = pct / 100
       void bridge.updatePrefs({ overlayOpacity: desktopPrefs.overlayOpacity })
     }
+  }
+  if (alreadyOpen && $('inside')) {
+    $('inside').scrollTop = prevScrollTop
+    const nextFocus =
+      (activeId && $(activeId)) ||
+      (activeAct && dlg.querySelector('[data-act="' + CSS.escape(activeAct) + '"]')) ||
+      null
+    if (nextFocus && typeof nextFocus.focus === 'function') {
+      nextFocus.focus({ preventScroll: true })
+    }
+    $('inside').scrollTop = prevScrollTop
   }
 }
 function credits() {

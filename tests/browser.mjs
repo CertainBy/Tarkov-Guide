@@ -265,8 +265,17 @@ try {
     true,
   )
 
-  // Close-to-tray hides window instead of quitting when enabled
+  // Close-to-tray hides window instead of quitting when enabled, and toggling keeps settings scroll position
+  await p.locator('[data-act="pref:closeToTray"]').scrollIntoViewIfNeeded()
+  const scrollBeforeToggle = await p.locator('#inside').evaluate((el) => el.scrollTop)
+  assert.ok(scrollBeforeToggle > 100, 'settings dialog should be scrolled to closeToTray')
   await click('pref:closeToTray')
+  await p.waitForTimeout(80)
+  const scrollAfterToggle = await p.locator('#inside').evaluate((el) => el.scrollTop)
+  assert.ok(
+    Math.abs(scrollAfterToggle - scrollBeforeToggle) <= 2,
+    `settings toggle must preserve scrollTop (${scrollBeforeToggle} -> ${scrollAfterToggle})`,
+  )
   assert.equal(JSON.parse(readFileSync(guide.windowFile, 'utf8')).closeToTray, true)
   await guide.electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
   await p.waitForTimeout(150)
