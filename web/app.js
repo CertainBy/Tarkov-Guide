@@ -1184,13 +1184,13 @@ function updateShotDialog() {
 function locateDialog() {
   modal(
     '截图定位',
-    '<p>进战局后按塔科夫的截图键，截图生成后位置会立刻更新，每 5 秒兜底检查一次。蓝点标出拍照点，带视角数据时尖角指向朝向，移动后再截一张就能接上轨迹。</p>' +
+    '<p>进战局后按游戏内截图键，新截图生成后会立刻更新位置（每 5 秒兜底检查一次）。蓝点标出拍照点，带视角数据时尖角指向朝向，连续截图会自动连成轨迹。</p>' +
       '<div class="shot-info"><div class="shot-title">' +
       icon('locate-fixed') +
       '<strong id="shotStatus" role="status"></strong></div><div id="shotFolders"></div></div>' +
       folders.html +
-      '<p class="muted">选择游戏原图所在的文件夹。第三方工具或系统自带截图通常没有坐标，向导也会检查游戏默认目录。</p>' +
-      '<p class="muted">此处仅用于配置截图定位目录；如需设置游戏任务/战局日志目录，请前往 ' +
+      '<p class="muted">请选择游戏原图目录；第三方或系统截图不含坐标。程序也会同时扫描游戏默认截图目录。</p>' +
+      '<p class="muted">这里只设置截图目录；要指定游戏日志目录，请前往 ' +
       btn('settings', '同步与设置 ' + icon('arrow-right', 14), 'textlink') +
       '</p>' +
       '<h3>定位显示与联动</h3><div id="locateOpts"></div>' +
@@ -1944,10 +1944,10 @@ function settings() {
     '同步与设置',
     '<h3>本机 PvE 日志</h3>' +
       logFoldersUi.html +
-      '<p class="muted">支持直接选择游戏根目录（会自动识别其中的 Logs 或 build\\Logs）。' +
+      '<p class="muted">可直接选游戏安装目录，程序会自动识别其中的 Logs 或 build\\Logs。' +
       btn('position', '截图文件夹与定位设置 ' + icon('arrow-right', 14), 'textlink') +
       '</p>' +
-      '<p>监听本机游戏日志和截图目录变化，每 5 秒兜底扫描一次，按 PvE 模式和时间识别任务接取、完成和失败。手动改过的状态会保留，直到游戏写入更新的事件。</p>' +
+      '<p>实时监听本机游戏日志与截图目录（每 5 秒兜底扫描一次），按 PvE 模式和时间识别任务接取、完成和失败。手动改过的状态会保留，直到日志写入更新的事件。</p>' +
       btn(
         'follow',
         '<span>新战局开始时自动切换 PvE 地图</span>' + icon(state.follow ? 'square-check' : 'square', 19),
@@ -2045,7 +2045,7 @@ function settings() {
       '</p>' +
       '<h3>独立悬浮地图小窗</h3>' +
       '<div class="update-row"><div><strong>纯看图置顶悬浮窗</strong><small>' +
-      (overlayVisible ? '当前已显示，可自由拖动和缩放，不抢游戏焦点' : '当前已隐藏，按 ' + esc(desktopPrefs.overlayHotkey || 'Alt+N') + ' 或点右侧即可打开') +
+      (overlayVisible ? '已显示，可拖动和缩放，不抢游戏焦点' : '已隐藏，按 ' + esc(desktopPrefs.overlayHotkey || 'Alt+N') + ' 或点右侧按钮打开') +
       '</small></div><div class="update-actions">' +
       btn(
         'toggle-overlay',
@@ -2062,15 +2062,15 @@ function settings() {
       '%</output></div></div>' +
       btn(
         'pref:overlayFollowRaid',
-        '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>新战局自动切图并同步截图定位；也可以随时在主窗点「发到小窗」手动推送</small></div>' +
+        '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>新战局自动切图并同步截图定位；也可在主窗点「发到小窗」手动推送</small></div>' +
           icon(desktopPrefs.overlayFollowRaid !== false ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.overlayFollowRaid !== false ? 'on' : ''),
       ) +
       btn(
         'pref:overlayClickThrough',
-        '<div><strong>鼠标穿透</strong><small>开启后点击直接穿过小窗落到游戏里；按 ' +
+        '<div><strong>鼠标穿透</strong><small>开启后鼠标点击直接落回游戏；按 ' +
           esc(desktopPrefs.overlayLockHotkey || 'Alt+L') +
-          ' 或右键托盘图标即可解锁</small></div>' +
+          ' 或右键托盘图标解锁</small></div>' +
           icon(desktopPrefs.overlayClickThrough ? 'square-check' : 'square', 19),
         'row locate-opt ' + (desktopPrefs.overlayClickThrough ? 'on' : ''),
       ) +
@@ -2199,7 +2199,7 @@ function credits() {
   ]
   modal(
     '数据来源与说明',
-    '<p>非官方中文地图与任务工具。仅供个人非商业使用。地图做了中文标注、配色、转向和楼层显示调整，SVG 衍生图沿用 CC BY-NC-SA 4.0。实验室与迷宫底图来自 Tarkov.dev，破冰船来自 TarkovBOT.eu。</p><p>任务是 PvE 数据快照，未包含全部剧情分支与随机任务。危险区标注可能不全。每局请以游戏内的出口、条件和倒计时为准。</p>' +
+    '<p>非官方中文副屏工具，仅供个人非商业使用。SVG 地图经中文标注、配色、转向与分层调整后沿用 CC BY-NC-SA 4.0；实验室与迷宫底图来自 Tarkov.dev，破冰船来自 TarkovBOT.eu。</p><p>任务与物品基于 PvE 数据快照，不含全部剧情分支与随机任务，危险区标注也可能随版本变动。每局撤离请以游戏内清单、条件和倒计时为准。</p>' +
       links
         .map(([name, url]) =>
           url.startsWith('https://')

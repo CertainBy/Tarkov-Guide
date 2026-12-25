@@ -2,7 +2,7 @@
   "name": "tarkov-guide",
   "version": "0.1.0",
   "author": "CertainBy",
-  "description": "Tarkov-Guide — 逃离塔科夫 PvE 离线中文副屏战术地图、任务、估价与装备桌面端",
+  "description": "《逃离塔科夫》PvE 中文离线副屏桌面工具，内置战术地图、任务追踪、物品估价与装备对照。",
   "private": true,
   "type": "module",
   "main": "electron/main.mjs",

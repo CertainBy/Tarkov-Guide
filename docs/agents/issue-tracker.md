@@ -1,7 +1,7 @@
 # GitHub Issues
 
-使用 `gh` 在 `CertainBy/Tarkov-Guide` 管理需求和工单。每次会话首次创建工单前，运行
-`gh repo view --json nameWithOwner` 核对目标。若结果不符，先向用户确认。
+使用 `gh` 在 `CertainBy/Tarkov-Guide` 管理需求和工单。每次会话首次建单前，先运行
+`gh repo view --json nameWithOwner` 核对目标仓库，不一致则先向用户确认。
 
 ## 常用操作
 
@@ -9,7 +9,7 @@
 - 读取工单时，运行 `gh issue view <编号> --json number,title,body,labels,comments`。
 - 列出未关闭的工单时，运行 `gh issue list --state open`。按需添加 `--label "<标签>"`。
 - 添加或移除标签时，使用 `gh issue edit <编号> --add-label "<标签>"` 或 `--remove-label "<标签>"`。
-- 关闭前先用 `gh issue comment <编号> --body "<原因>"` 说明原因，再运行 `gh issue close <编号>`。
+- 关闭前先运行 `gh issue comment <编号> --body "<原因>"` 说明原因，再执行 `gh issue close <编号>`。
 
 ## 子工单与依赖
 
