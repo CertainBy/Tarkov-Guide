@@ -305,6 +305,28 @@ function legacyProgress() {
   return state
 }
 
+test('载入进度时兼容缺省字段，先隔离结构损坏的原文再清理旧字段', (t) => {
+  const dir = tempDir(t)
+  const file = join(dir, 'state.json')
+  const store = createStateStore(file)
+  for (const patch of [
+    { custom: null }, { pins: null }, { layers: [] }, { log: [] }, { manual: null },
+    { custom: [{ ...custom, goals: [null] }] }, { manual: { abc: { ticks: { g0: -1 } } } },
+    { log: { abc: { status: 'unknown' } } },
+  ]) {
+    const raw = JSON.stringify({ ...legacyProgress(), ...patch }, null, 2)
+    writeFileSync(file, raw)
+    const loaded = store.load()
+    assert.match(loaded.corruptBackup ?? '', /^state\.json\.corrupt-/)
+    assert.equal(loaded.state, null)
+    assert.equal(store.getLatest(), null)
+    assert.equal(readFileSync(join(dir, loaded.corruptBackup), 'utf8'), raw)
+  }
+  const partial = { manual: { abc: { note: '保留' } } }
+  writeFileSync(file, JSON.stringify(partial))
+  assert.deepEqual(store.load(), { ...emptyLoad, state: partial })
+})
+
 test('清理旧字段幂等，只修改副本并保留任务进度和地图偏好', () => {
   const original = legacyProgress()
   const clean = sanitizeState(original)
@@ -314,6 +336,78 @@ test('清理旧字段幂等，只修改副本并保留任务进度和地图偏�
   assert.deepEqual(original, legacyProgress())
   for (const value of [null, 1, []]) assert.equal(sanitizeState(value), value)
   assert.deepEqual(sanitizeState({ manual: { a: null, b: { held: 0 } } }), { manual: { a: null, b: {} } })
+})
+
+test('存档和备份统一大写任务编号及前置引用，冲突的手动笔记不能静默覆盖', async (t) => {
+  const file = join(tempDir(t), 'state.json')
+  const id = '657315ddab5a49b71f098853'
+  const upper = id.toUpperCase()
+  const original = structuredClone(progress)
+  original.manual[upper] = { note: '原始记录' }
+  original.log = { [upper]: { status: 'done' } }
+  original.pins.push(upper, id)
+  original.custom[0].needs = [upper]
+  const expected = structuredClone(progress)
+  expected.manual[id] = { note: '原始记录' }
+  expected.pins.push(id)
+  expected.custom[0].needs = [id]
+  writeFileSync(file, JSON.stringify(original))
+  const store = createStateStore(file)
+  assert.deepEqual(store.load().state, expected)
+  assert.deepEqual(validateBackupPayload(formatBackupPayload(original), { mapKeys: maps }), expected)
+  await store.saveImmediate(original)
+  assert.deepEqual(JSON.parse(readFileSync(file)), expected)
+  assert.deepEqual(original.custom[0].needs, [upper])
+  original.manual[id] = { note: '另一份记录' }
+  await assert.rejects(store.saveImmediate(original))
+  assert.deepEqual(createStateStore(file).load().state, expected)
+})
+
+test('旧版混用大小写的重复日志按时间合并，顺序与缺失时间不影响存档及备份恢复', async (t) => {
+  const dir = tempDir(t)
+  const file = join(dir, 'state.json')
+  const id = '657315ddab5a49b71f098853'
+  const upper = id.toUpperCase()
+  const active = { status: 'active', stamp: '2026-01-02 08:10:11.007' }
+  const done = { status: 'done', stamp: '2026-01-02 08:10:12.001' }
+  const expected = { ...progress, log: { [id]: done } }
+  for (const log of [
+    { [upper]: active, [id]: done },
+    { [id]: active, [upper]: done },
+    { [upper]: done, [id]: active },
+    { [id]: done, [upper]: { status: 'idle' } },
+    { [id]: { status: 'idle' }, [upper]: done },
+  ]) {
+    const state = { ...progress, log }
+    writeFileSync(file, JSON.stringify(state))
+    const store = createStateStore(file)
+    const loaded = store.load()
+    assert.equal(loaded.corruptBackup, null)
+    assert.deepEqual(loaded.state, expected)
+    assert.deepEqual(validateBackupPayload({ format: 1, state }, { mapKeys: maps }), expected)
+    await store.saveImmediate(state)
+    assert.deepEqual(JSON.parse(readFileSync(file)), expected)
+    assert.equal(Object.keys(state.log).length, 2)
+  }
+})
+
+test('损坏的自动保存和立即保存不会替换上次进度，部分旧档补齐后可用 format 1 往返', async (t) => {
+  const file = join(tempDir(t), 'state.json')
+  const partial = { manual: { abc: { note: '保留这段笔记' } } }
+  writeFileSync(file, JSON.stringify(partial))
+  const store = createStateStore(file, { debounceMs: 1 })
+  const state = { ...progress, ...store.load().state }
+  await store.save(state)
+  const before = readFileSync(file)
+  await assert.rejects(store.save({ ...state, pins: null }))
+  await assert.rejects(store.saveImmediate({ ...state, custom: null }))
+  store.flushSync()
+  assert.deepEqual(store.getLatest(), state)
+  assert.deepEqual(readFileSync(file), before)
+  const payload = formatBackupPayload(store.getLatest())
+  const imported = validateBackupPayload(JSON.parse(JSON.stringify(payload)), { mapKeys: maps })
+  await store.saveImmediate(imported)
+  assert.deepEqual(createStateStore(file).load().state, state)
 })
 
 test('加载旧存档时清理并写回，即使只有一个值为空的旧字段也要清理，干净存档不写回', (t) => {
@@ -371,7 +465,7 @@ test('首次迁移仅复制已知文件，最后清理并写入进度，旧目�
   }
   for (const [name, content] of Object.entries(original)) writeFileSync(join(from, name), content)
   const files = ['window.json', 'screenshots.txt', 'prices.json', 'tasks.json', 'state.json']
-  const result = migrateLegacyDataDir({ targetDir: to, appDataDir, source: 'appdata', sanitizeState })
+  const result = migrateLegacyDataDir({ targetDir: to, appDataDir, source: 'appdata' })
   assert.deepEqual(result, { migrated: true, from, to, files })
   assert.deepEqual(readdirSync(to).sort(), files.toSorted())
   assert.deepEqual(readJson(join(to, 'state.json')), progress)
@@ -408,7 +502,7 @@ test('迁移中断后可续传，不覆盖已存在的文件', (t) => {
   const root = tempDir(t)
   const targetDir = join(root, 'data')
   const legacyDir = join(root, 'old')
-  const options = { legacyDir, targetDir, source: 'portable', sanitizeState }
+  const options = { legacyDir, targetDir, source: 'portable' }
   mkdirSync(legacyDir)
   mkdirSync(targetDir)
   writeFileSync(join(legacyDir, 'window.json'), '{}')
@@ -426,14 +520,17 @@ test('迁移中断后可续传，不覆盖已存在的文件', (t) => {
   assert.deepEqual(readJson(join(targetDir, 'state.json')), progress)
 })
 
-test('损坏或根节点无效的旧存档逐字节复制，仅在新目录隔离', (t) => {
-  for (const bytes of [Buffer.from([0x7b, 0xff]), Buffer.from(' [1] '), Buffer.from('null')]) {
+test('语法或结构损坏的旧存档逐字节复制，仅在新目录隔离', (t) => {
+  for (const bytes of [
+    Buffer.from([0x7b, 0xff]), Buffer.from(' [1] '), Buffer.from('null'),
+    Buffer.from(' { "hideout": {}, "custom": null } '),
+  ]) {
     const legacyDir = tempDir(t)
     const targetDir = tempDir(t)
     const sourceFile = join(legacyDir, 'state.json')
     const file = join(targetDir, 'state.json')
     writeFileSync(sourceFile, bytes)
-    assert.deepEqual(migrateLegacyDataDir({ legacyDir, targetDir, sanitizeState }).files, ['state.json'])
+    assert.deepEqual(migrateLegacyDataDir({ legacyDir, targetDir }).files, ['state.json'])
     assert.deepEqual(readFileSync(file), bytes)
     const { corruptBackup } = createStateStore(file).load()
     assert.match(corruptBackup, /^state[.]json[.]corrupt-/)
@@ -478,7 +575,7 @@ test('第 1 版备份拒绝损坏结构、非法任务编号和状态、未知�
     { manual: { [custom.id]: { ticks: { g0: 1.5 } } } },
   ]) invalid(formatBackupPayload({ ...progress, ...patch }))
   for (const patch of [
-    { id: 'abc' }, { custom: false }, { name: 42 }, { maps: ['constructor'] }, { maps: 'woods' },
+    { id: 'abc' }, { custom: false }, { custom: 'true' }, { name: 42 }, { maps: ['constructor'] }, { maps: 'woods' },
     { needs: '657315ddab5a49b71f098853' }, { needs: ['bad!id'] },
     { goals: [{ n: 2, points: [] }] }, { goals: [{ n: 1, points: [[0]] }] }, { goals: [null] },
   ]) invalid(formatBackupPayload({ ...progress, custom: [{ ...custom, ...patch }] }))

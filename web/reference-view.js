@@ -1,6 +1,7 @@
 import { searchIndex } from './catalog.js'
 import { marketView } from './market-view.js'
 import { equipmentView } from './equipment-view.js'
+import { formatDateTime } from './time.js'
 
 const pages = { market: marketView, equipment: equipmentView }
 const titles = { market: '物品价值', equipment: '弹药与护甲' }
@@ -8,17 +9,7 @@ const ITEM_ID_RE = /^[a-z0-9]{24}$/
 const numeric = new Intl.NumberFormat('zh-CN')
 const number = (n) => (Number.isFinite(n) ? numeric.format(n) : '—')
 const rub = (n) => (Number.isFinite(n) ? '₽' + number(n) : '暂无报价')
-const localTime = (stamp) =>
-  stamp
-    ? new Date(stamp).toLocaleString('zh-CN', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      })
-    : '时间未知'
+const localTime = (stamp) => formatDateTime(stamp) || '时间未知'
 
 export function referenceView(services) {
   const {

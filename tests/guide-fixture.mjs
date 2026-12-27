@@ -15,6 +15,7 @@ export async function launchDesktopGuide({
   dataDir,
   userDataDir,
   entryPoint = appRoot,
+  executablePath,
   extraEnv = {},
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pve-electron-'))
@@ -40,8 +41,9 @@ export async function launchDesktopGuide({
   if (extraEnv.EFT_SHOTS !== undefined) env.EFT_SHOTS = extraEnv.EFT_SHOTS
 
   const electronApp = await electron.launch({
-    args: [entryPoint],
-    cwd: appRoot,
+    executablePath,
+    args: executablePath ? [] : [entryPoint],
+    cwd: executablePath ? dirname(executablePath) : appRoot,
     env,
   })
 

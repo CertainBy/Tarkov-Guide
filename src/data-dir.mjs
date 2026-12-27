@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { readProgress } from './progress.mjs'
 
 export const APPDATA_DIR_NAME = 'Tarkov-Guide'
 export const LEGACY_APPDATA_DIR_NAME = 'TarkovPvEGuide'
@@ -39,19 +40,16 @@ export function resolveDataDir({
   return { dir, source: 'appdata' }
 }
 
-function migratedState(bytes, sanitizeState) {
-  let state
+function migratedState(bytes) {
   try {
-    state = JSON.parse(bytes.toString('utf8'))
+    return JSON.stringify(readProgress(JSON.parse(bytes.toString('utf8'))))
   } catch {
     // Keep the original bytes for the state store to quarantine.
     return bytes
   }
-  if (!state || typeof state !== 'object' || Array.isArray(state)) return bytes
-  return JSON.stringify(sanitizeState(state))
 }
 
-export function migrateLegacyDataDir({ targetDir, appDataDir, source, legacyDir, sanitizeState } = {}) {
+export function migrateLegacyDataDir({ targetDir, appDataDir, source, legacyDir } = {}) {
   if (source === 'override') return { migrated: false, reason: 'override' }
   if (!targetDir) return { migrated: false, reason: 'no-target' }
   const to = resolve(targetDir)
@@ -71,7 +69,7 @@ export function migrateLegacyDataDir({ targetDir, appDataDir, source, legacyDir,
     const dest = join(to, name)
     if (lstatSync(dest, { throwIfNoEntry: false }) || !lstatSync(src, { throwIfNoEntry: false })?.isFile()) continue
     const bytes = readFileSync(src)
-    const content = name === 'state.json' && sanitizeState ? migratedState(bytes, sanitizeState) : bytes
+    const content = name === 'state.json' ? migratedState(bytes) : bytes
     writeAtomicSync(dest, content)
     files.push(name)
   }

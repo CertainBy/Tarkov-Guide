@@ -1,25 +1,12 @@
+import { desktopDefaults, opacityPercent, preferenceToggles, shortcutKeys } from '../web/desktop-defaults.js'
 import { readFileSync } from 'node:fs'
 import { writeAtomicSync } from './data-dir.mjs'
 
 export const DEFAULT_WINDOW_PREFS = Object.freeze({
   bounds: Object.freeze({ width: 1360, height: 860 }),
   maximized: false,
-  alwaysOnTop: false,
-  closeToTray: false,
-  hotkeyEnabled: true,
-  hotkey: 'Alt+M',
-  taskLogAutoRefresh: true,
-  taskCatalogAutoUpdate: false,
-  onlineTaskGuides: false,
-  priceAutoRefresh: true,
   overlayBounds: Object.freeze({ width: 460, height: 380 }),
-  overlayOpacity: 0.9,
-  overlayClickThrough: false,
-  overlayFollowRaid: true,
-  overlayHotkeyEnabled: true,
-  overlayHotkey: 'Alt+N',
-  overlayLockHotkeyEnabled: true,
-  overlayLockHotkey: 'Alt+L',
+  ...desktopDefaults,
 })
 
 const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super']
@@ -59,8 +46,7 @@ export function normalizeAccelerator(input) {
 }
 
 export function clampOverlayOpacity(value, fallback = DEFAULT_WINDOW_PREFS.overlayOpacity) {
-  const number = Number.isFinite(value) ? value : fallback
-  return Math.round(Math.max(0.5, Math.min(1, number)) * 100) / 100
+  return opacityPercent(value, fallback) / 100
 }
 
 function size(n, fallback) {
@@ -104,19 +90,13 @@ export function clampWindowBounds(saved, displays = [], primaryDisplay = null, d
 
 function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
   const prefs = structuredClone(previous)
-  for (const key of [
-    'maximized', 'alwaysOnTop', 'closeToTray', 'hotkeyEnabled',
-    'taskLogAutoRefresh', 'taskCatalogAutoUpdate', 'onlineTaskGuides', 'priceAutoRefresh',
-  ]) {
-    if (typeof input?.[key] === 'boolean') prefs[key] = input[key]
-  }
-  for (const key of ['overlayClickThrough', 'overlayFollowRaid', 'overlayHotkeyEnabled', 'overlayLockHotkeyEnabled']) {
+  for (const key of ['maximized', ...preferenceToggles]) {
     if (typeof input?.[key] === 'boolean') prefs[key] = input[key]
   }
   prefs.overlayOpacity = clampOverlayOpacity(input?.overlayOpacity, previous.overlayOpacity)
-  prefs.overlayHotkey = normalizeAccelerator(input?.overlayHotkey) || previous.overlayHotkey
-  prefs.overlayLockHotkey = normalizeAccelerator(input?.overlayLockHotkey) || previous.overlayLockHotkey
-  prefs.hotkey = normalizeAccelerator(input?.hotkey) || previous.hotkey
+  for (const key of Object.values(shortcutKeys)) {
+    prefs[key] = normalizeAccelerator(input?.[key]) || previous[key]
+  }
   const bounds = input?.bounds
   if (bounds) {
     for (const key of ['width', 'height']) prefs.bounds[key] = size(bounds[key], previous.bounds[key])

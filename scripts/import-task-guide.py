@@ -12,12 +12,14 @@ from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageOps
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
 ID = re.compile('[a-fA-F0-9]{24}')
 SLUG = re.compile('[a-z0-9][a-z0-9_-]*')
+LOCAL_IMAGE = re.compile(r'(?:[a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_-]*\.webp')
 
 
 def load(path):
@@ -111,6 +113,63 @@ def configurations(args):
     return [{k: v for k, v in vars(args).items() if v is not None}], Path.cwd()
 
 
+def index_images(rows):
+    entries, owners = {}, {}
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError(f'entries[{i}] 必须为对象')
+        entry_id = string(row.get('id'), f'entries[{i}].id', SLUG)
+        if entry_id in entries:
+            raise ValueError(f'现有索引存在重复 id：{entry_id}')
+        entries[entry_id] = row
+        if not isinstance(row.get('images'), list) or not row['images']:
+            raise ValueError(f'{entry_id} 的 images 必须是非空数组')
+        for j, image in enumerate(row['images']):
+            label = f'{entry_id} images[{j}]'
+            if not isinstance(image, dict) or not ('src' in image or 'url' in image):
+                raise ValueError(f'{label} 缺少 src 或 url')
+            if 'src' in image:
+                src = string(image['src'], f'{label}.src', LOCAL_IMAGE)
+                owners.setdefault(src, set()).add(entry_id)
+            if 'url' in image:
+                url = string(image['url'], f'{label}.url')
+                try:
+                    parts = urlsplit(url)
+                except ValueError:
+                    raise ValueError(f'{label}.url 无效') from None
+                if (re.search(r'[\x00-\x1f\x7f-\x9f\\]', url) or not url.lower().startswith('https://')
+                        or parts.netloc.lower() != 'static.wikia.nocookie.net' or len(parts.path) <= 1):
+                    raise ValueError(f'{label}.url 不在允许范围内')
+    return entries, owners
+
+
+def preserve_remote_images(entry, previous):
+    remote = [image for image in previous['images'] if image.get('url')]
+    if not remote:
+        return
+    if any(entry.get(key) != previous.get(key) for key in ('taskId', 'goalId')):
+        raise ValueError(f"{entry['id']} 的在线图片属于其他任务或目标，请更换 id")
+    # Local imports replace local images. Keep the remote gallery, including
+    # an existing fallback URL when updating an image at the same path.
+    local = {image['src']: image for image in entry['images']}
+    for image in remote:
+        target = local.get(image.get('src'))
+        if target is not None and 'url' not in target:
+            target['url'] = image['url']
+        else:
+            # The previous local export was withdrawn. Keep its remote
+            # reference and caption without re-enabling it offline.
+            entry['images'].append({key: value for key, value in image.items() if key != 'src'})
+
+
+def image_path(directory, src):
+    root = directory.resolve()
+    target = root / src
+    if not LOCAL_IMAGE.fullmatch(src) or target.resolve() != target or (target.exists() and not target.is_file()):
+        raise ValueError(f'图片路径越界：{src}')
+    return target
+
+
 def run(args):
     tasks = {task['id']: task for task in load(args.tasks)}
     maps = load(args.maps)
@@ -118,13 +177,7 @@ def run(args):
     manifest = load(index) if index.exists() else {'format': 1, 'entries': []}
     if not isinstance(manifest, dict) or manifest.get('format') != 1 or not isinstance(manifest.get('entries'), list):
         raise ValueError(f'{index} 索引格式无效')
-    entries = {row['id']: row for row in manifest['entries']}
-    if len(entries) != len(manifest['entries']):
-        raise ValueError('现有索引存在重复 id')
-    owners = {}
-    for row in entries.values():
-        for image in row['images']:
-            owners.setdefault(image['src'], set()).add(row['id'])
+    entries, owners = index_images(manifest['entries'])
 
     configs, base = configurations(args)
     pending, stats, seen = {}, [], set()
@@ -151,29 +204,39 @@ def run(args):
             src = f'{prefix}{slug}-{i+1:02d}.webp'
             if src in pending or owners.get(src, set()) - {entry_id}:
                 raise ValueError(f'图片路径已被其他条目占用，请更换 slug：{src}')
-            target = args.out_dir / src
-            if not target.resolve().is_relative_to(args.out_dir.resolve()):
-                raise ValueError(f'图片路径越界：{src}')
+            image_path(args.out_dir, src)
             data, (width, height), quality = encode(path, args)
             pending[src] = data
             caption = captions[i] if i < len(captions) else ''
             entry['images'].append(dict(src=src, caption=caption, width=width, height=height))
             stats.append(dict(src=src, width=width, height=height, quality=quality, inputBytes=path.stat().st_size,
                               outputBytes=len(data), overLimit=len(data) > args.max_kb * 1024))
+        if entry_id in entries:
+            preserve_remote_images(entry, entries[entry_id])
         entries[entry_id] = entry
 
+    # Only retire numbered exports previously registered in this index. Never
+    # sweep a folder: another entry or a local author may still own its files.
+    referenced = {image['src'] for entry in entries.values() for image in entry['images'] if 'src' in image}
+    obsolete = sorted(src for src in owners.keys() - referenced if re.search(r'-[0-9]{2,}\.webp$', src))
+    for src in obsolete:
+        image_path(args.out_dir, src)
     manifest.update(updatedAt=date.today().isoformat(), entries=list(entries.values()))
     if not args.dry_run:
         for src, data in pending.items():
-            atomic_write(args.out_dir / src, data)
+            atomic_write(image_path(args.out_dir, src), data)
         atomic_write(index, (json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode())
+        for src in obsolete:
+            image_path(args.out_dir, src).unlink(missing_ok=True)
     totals = {key: sum(row[key] for row in stats) for key in ('inputBytes', 'outputBytes')}
     if args.json:
-        print(json.dumps(dict(dryRun=args.dry_run, entries=len(seen), images=stats, **totals)))
+        print(json.dumps(dict(dryRun=args.dry_run, entries=len(seen), images=stats, obsolete=obsolete, **totals)))
     else:
         for row in stats:
             print('{src}  {width}×{height}  质量 {quality}  {inputBytes} → {outputBytes} 字节'.format(**row),
                   '已到质量下限，仍超出体积目标' if row['overLimit'] else '')
+        for src in obsolete:
+            print('将清理' if args.dry_run else '已清理', src)
         print('试算（未写入）' if args.dry_run else '导入完成',
               f"{len(seen)} 条，{len(stats)} 张，共 {totals['inputBytes']} → {totals['outputBytes']} 字节")
 

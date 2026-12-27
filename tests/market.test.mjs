@@ -69,7 +69,9 @@ test('本地 PvE 数据包包含全量中英文物品、交易商和带时间的
   }
 })
 
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { priceItems } from './price-data.mjs'
+import bundled from '../web/prices.json' with { type: 'json' }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -152,6 +154,47 @@ test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地�
     await assert.rejects(feed.update())
     assert.deepEqual(feed.current(), original)
   }
+})
+
+test('保留物品编号但跳蚤价、商人报价、可交易范围或扫描时间严重缺失时不覆盖缓存', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tarkov-incomplete-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cache = join(dir, 'prices.json')
+  let items = priceItems(600000, bundled.asOf + 100)
+  const options = { bundle: 'web/prices.json', cache, request: async () => Response.json({ data: { items } }) }
+  const feed = priceFeed(options)
+  const good = await feed.update()
+  const disk = readFileSync(cache)
+  for (const loss of [
+    { lastLowPrice: null, sellToTrader: [] },
+    { lastLowPrice: null },
+    { sellToTrader: [] },
+    { lastScan: null },
+    { types: ['noFlea'] },
+    { types: [] },
+  ]) {
+    items = priceItems(900000, bundled.asOf + 200)
+    for (const item of items) if (item.id !== gpu.id) Object.assign(item, loss)
+    await assert.rejects(feed.update({ force: true }), /incomplete/)
+    assert.equal(feed.current().asOf, good.asOf)
+    assert.deepEqual(readFileSync(cache), disk)
+    assert.equal(priceFeed(options).current().asOf, good.asOf)
+    writeFileSync(cache, JSON.stringify(priceSnapshot({ items })))
+    assert.equal(priceFeed(options).current().asOf, bundled.asOf)
+    writeFileSync(cache, disk)
+  }
+  // Legitimate changes include missing individual quotes, listings and delistings.
+  items = priceItems(null, bundled.asOf + 300)
+  for (const item of items) item.avg24hPrice = 400000
+  Object.assign(items[0], { avg24hPrice: null, sellToTrader: [], lastScan: null })
+  items[1].types = ['noFlea']
+  items.pop()
+  items.push({ ...gpu, id: '1'.repeat(24) })
+  const next = await feed.update()
+  assert.equal(next.prices[gpu.id].average, 400000)
+  assert.equal(next.prices[items[0].id].trader, null)
+  assert.equal(next.prices[items[1].id].blocked, true)
+  assert.equal(priceFeed(options).current().asOf, next.asOf)
 })
 
 test('每格金额和估价依据一致，跳蚤价缺失、过期或低于回收价时注明实际来源', () => {

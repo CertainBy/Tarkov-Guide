@@ -1,4 +1,4 @@
-import { bearingLabel, geometry } from './core.js'
+import { bearingLabel, geometry, withinMap } from './core.js'
 
 export const FLOOR_NAMES = Object.freeze({
   Ground_Level: '地面层',
@@ -271,8 +271,7 @@ export function createMapCanvas({
   }
 
   function inMap(at) {
-    const [a, b] = region.point(at)
-    return a >= 0 && b >= 0 && a <= region.w && b <= region.h
+    return withinMap(region, at)
   }
 
   async function drawBase(dangerVisible = lastSnapshot.layers?.danger !== false) {
@@ -563,7 +562,7 @@ export function createMapCanvas({
           qItem.at,
           icon('flag', compact ? 13 : 15),
           qItem.action || ('detail:' + qItem.taskId),
-          'quest',
+          qItem.preview ? 'quest preview' : 'quest',
           qItem.title,
           qItem.info || '',
           {

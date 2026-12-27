@@ -1,9 +1,7 @@
 import fs from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
-const month = /^\d{4}-(?:0[1-9]|1[0-2])$/
-const session = /^log_/i
-const keyOf = (name) => process.platform === 'win32' ? name.toLowerCase() : name
+import { month, session, keyOf } from './monitor-paths.mjs'
 
 function isDirectory(path) {
   try {
@@ -57,13 +55,21 @@ function watchPlan(shots, logs) {
 export function watchHub({ logs, logDirectories, directories, onChange, shotMs = 100, logMs = 250, watch = fs.watch }) {
   const active = new Map()
   const timers = new Map()
+  const batches = new Map()
   let closed = false
 
-  function debounce(kind) {
+  function debounce(kind, path) {
+    if (!path) batches.set(kind, null)
+    else {
+      if (!batches.has(kind)) batches.set(kind, new Set())
+      batches.get(kind)?.add(path)
+    }
     clearTimeout(timers.get(kind))
     timers.set(kind, setTimeout(() => {
       timers.delete(kind)
-      if (!closed) onChange(kind)
+      const paths = batches.get(kind)
+      batches.delete(kind)
+      if (!closed) onChange(kind, paths ? [...paths] : null)
     }, kind === 'shots' ? shotMs : logMs))
   }
 
@@ -82,7 +88,10 @@ export function watchHub({ logs, logDirectories, directories, onChange, shotMs =
       if (kind !== 'shots') kind = rule.kind
     }
     if (rescan) reconcile()
-    if (kind) debounce(kind)
+    if (kind) {
+      const file = !rescan && name && !/[\\/]/.test(name) && name !== '.' && name !== '..'
+      debounce(kind, file ? join(entry.path, name) : null)
+    }
   }
 
   function drop(key, entry) {
@@ -124,6 +133,7 @@ export function watchHub({ logs, logDirectories, directories, onChange, shotMs =
     closed = true
     for (const timer of timers.values()) clearTimeout(timer)
     timers.clear()
+    batches.clear()
     for (const [key, entry] of active) drop(key, entry)
   }
 

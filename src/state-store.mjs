@@ -1,134 +1,11 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
-import { localStamp, statusOf } from '../web/core.js'
+import { localStamp } from '../web/core.js'
 import { commitAtomicSync, writeAtomicSync } from './data-dir.mjs'
+import { hasLegacyFields, readProgress } from './progress.mjs'
 
-function plainObject(value) {
-  if (!value || typeof value !== 'object') return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
-}
-
-const VALID_STATUSES = new Set(['idle', 'active', 'done', 'failed'])
-const VALID_ID = /^(?:manual-)?[a-f0-9-]+$/
-const VALID_STAMP = /^\d{4}-\d\d-\d\d(?:[ T]\d\d:\d\d:\d\d(?:\.\d+)?Z?)?$/
-
-export function sanitizeState(state) {
-  if (!plainObject(state)) return state
-  const clean = structuredClone(state)
-  delete clean.hideout
-  delete clean.learned
-  if (plainObject(clean.manual)) {
-    for (const entry of Object.values(clean.manual)) {
-      if (plainObject(entry)) delete entry.held
-    }
-  }
-  return clean
-}
-
-function hasLegacyFields(state) {
-  if (Object.hasOwn(state, 'hideout') || Object.hasOwn(state, 'learned')) return true
-  if (!plainObject(state.manual)) return false
-  return Object.values(state.manual).some((entry) => plainObject(entry) && Object.hasOwn(entry, 'held'))
-}
-
-export function formatBackupPayload(state) {
-  return { format: 1, state: sanitizeState(state) }
-}
-
-export function validateBackupPayload(data, { mapKeys } = {}) {
-  try {
-    const state = data?.state
-    if (
-      data?.format !== 1 ||
-      !plainObject(state) ||
-      !Array.isArray(state.custom) ||
-      !Array.isArray(state.pins) ||
-      !plainObject(state.log) ||
-      !plainObject(state.manual) ||
-      !plainObject(state.layers)
-    )
-      throw Error()
-    const maps =
-      mapKeys instanceof Set ? mapKeys : new Set(Array.isArray(mapKeys) ? mapKeys : Object.keys(mapKeys ?? {}))
-    if (state.since !== undefined && (typeof state.since !== 'string' || !VALID_STAMP.test(state.since)))
-      throw Error()
-    if (state.map !== undefined && (typeof state.map !== 'string' || !maps.has(state.map))) throw Error()
-    if (state.follow !== undefined && typeof state.follow !== 'boolean') throw Error()
-    for (const pin of state.pins) {
-      if (typeof pin !== 'string' || !VALID_ID.test(pin)) throw Error()
-    }
-    for (const enabled of Object.values(state.layers)) {
-      if (typeof enabled !== 'boolean') throw Error()
-    }
-    for (const task of state.custom) {
-      if (
-        !plainObject(task) ||
-        typeof task.id !== 'string' ||
-        !/^manual-[a-f0-9-]+$/.test(task.id) ||
-        !task.custom ||
-        typeof task.name !== 'string' ||
-        (task.trader !== undefined && typeof task.trader !== 'string') ||
-        (task.en !== undefined && typeof task.en !== 'string') ||
-        (task.level !== undefined && (!Number.isSafeInteger(task.level) || task.level < 0)) ||
-        (task.needs !== undefined &&
-          (!Array.isArray(task.needs) || task.needs.some((k) => typeof k !== 'string' || !VALID_ID.test(k)))) ||
-        !Array.isArray(task.goals) ||
-        task.goals.some(
-          (g) =>
-            !plainObject(g) ||
-            typeof g.id !== 'string' ||
-            typeof g.name !== 'string' ||
-            g.n !== 1 ||
-            !Array.isArray(g.points) ||
-            g.points.length,
-        ) ||
-        !Array.isArray(task.maps) ||
-        task.maps.some((key) => typeof key !== 'string' || !maps.has(key))
-      )
-        throw Error()
-    }
-    for (const [id, entry] of Object.entries(state.log)) {
-      if (
-        !VALID_ID.test(id) ||
-        !plainObject(entry) ||
-        !VALID_STATUSES.has(entry.status) ||
-        (entry.stamp !== undefined && (typeof entry.stamp !== 'string' || !VALID_STAMP.test(entry.stamp))) ||
-        !VALID_STATUSES.has(statusOf(state, id))
-      )
-        throw Error()
-    }
-    for (const [id, entry] of Object.entries(state.manual)) {
-      if (
-        !VALID_ID.test(id) ||
-        !plainObject(entry) ||
-        (entry.status !== undefined && !VALID_STATUSES.has(entry.status)) ||
-        (entry.at !== undefined && (typeof entry.at !== 'string' || !VALID_STAMP.test(entry.at))) ||
-        (entry.note !== undefined && typeof entry.note !== 'string') ||
-        !VALID_STATUSES.has(statusOf(state, id))
-      )
-        throw Error()
-      if (entry.ticks !== undefined) {
-        if (!plainObject(entry.ticks)) throw Error()
-        for (const count of Object.values(entry.ticks)) {
-          if (!Number.isSafeInteger(count) || count < 0) throw Error()
-        }
-      }
-    }
-    const clean = sanitizeState(state)
-    if (plainObject(clean.locate)) {
-      clean.locate = Object.fromEntries(
-        ['heading', 'trail', 'autoFloor']
-          .filter((key) => typeof clean.locate[key] === 'boolean')
-          .map((key) => [key, clean.locate[key]]),
-      )
-    } else delete clean.locate
-    return clean
-  } catch {
-    throw Error('备份无效')
-  }
-}
+export { formatBackupPayload, sanitizeState, validateBackupPayload } from './progress.mjs'
 
 function quarantine(file) {
   const stamp = localStamp().slice(0, 19).replace(/[-:]/g, '').replace(' ', '-')
@@ -166,8 +43,7 @@ export function createStateStore(filePath, { debounceMs = 250 } = {}) {
     let corruptBackup = null
     try {
       const parsed = JSON.parse(text)
-      if (!plainObject(parsed)) throw Error()
-      latest = sanitizeState(parsed)
+      latest = readProgress(parsed)
       if (hasLegacyFields(parsed)) {
         try {
           writeAtomicSync(filePath, JSON.stringify(latest))
@@ -220,8 +96,7 @@ export function createStateStore(filePath, { debounceMs = 250 } = {}) {
   }
 
   function record(nextState) {
-    if (!plainObject(nextState)) throw Error('进度无效')
-    latest = sanitizeState(nextState)
+    latest = readProgress(nextState)
     generation++
     dirty = true
     clearTimeout(timer)
@@ -241,8 +116,7 @@ export function createStateStore(filePath, { debounceMs = 250 } = {}) {
   // unless the atomic disk commit actually succeeds. Captures request order at call time and
   // rejects explicitly if superseded by any newer save() or flushSync().
   async function saveImmediate(nextState) {
-    if (!plainObject(nextState)) throw Error('进度无效')
-    const candidate = sanitizeState(nextState)
+    const candidate = readProgress(nextState)
     const requestGen = generation
     clearTimeout(timer)
     const run = queue.then(async () => {
@@ -289,7 +163,6 @@ export function createStateStore(filePath, { debounceMs = 250 } = {}) {
     if (!dirty || latest === null) return
     generation++
     try {
-      latest = sanitizeState(latest)
       writeAtomicSync(filePath, JSON.stringify(latest), filePath + '.part.' + generation)
       lastWrittenGeneration = generation
       dirty = false

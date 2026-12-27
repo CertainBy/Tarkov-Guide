@@ -2,6 +2,13 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
+const listen = (channel, listener) => {
+  if (typeof listener !== 'function') return () => {}
+  const handler = (_event, payload) => listener(payload)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
 const api = Object.freeze({
   bootstrap: () => ipcRenderer.invoke('guide:bootstrap'),
   getStatus: () => ipcRenderer.invoke('guide:status'),
@@ -29,36 +36,11 @@ const api = Object.freeze({
   sendToOverlay: (snapshot) => ipcRenderer.invoke('guide:overlay-send', snapshot),
   syncOverlayContext: (snapshot) => ipcRenderer.invoke('guide:overlay-sync-context', snapshot),
   resetOverlayBounds: () => ipcRenderer.invoke('guide:overlay-reset-bounds'),
-  onOverlayStateChanged: (listener) => {
-    if (typeof listener !== 'function') return () => {}
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('guide:overlay-state-changed', handler)
-    return () => ipcRenderer.removeListener('guide:overlay-state-changed', handler)
-  },
-  onPrefsChanged: (listener) => {
-    if (typeof listener !== 'function') return () => {}
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('guide:prefs-changed', handler)
-    return () => ipcRenderer.removeListener('guide:prefs-changed', handler)
-  },
-  onStatusUpdated: (listener) => {
-    if (typeof listener !== 'function') return () => {}
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('guide:status-updated', handler)
-    return () => ipcRenderer.removeListener('guide:status-updated', handler)
-  },
-  onTaskCatalogChanged: (listener) => {
-    if (typeof listener !== 'function') return () => {}
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('guide:tasks-catalog-changed', handler)
-    return () => ipcRenderer.removeListener('guide:tasks-catalog-changed', handler)
-  },
-  onPricesUpdated: (listener) => {
-    if (typeof listener !== 'function') return () => {}
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('guide:prices-updated', handler)
-    return () => ipcRenderer.removeListener('guide:prices-updated', handler)
-  },
+  onOverlayStateChanged: (listener) => listen('guide:overlay-state-changed', listener),
+  onPrefsChanged: (listener) => listen('guide:prefs-changed', listener),
+  onStatusUpdated: (listener) => listen('guide:status-updated', listener),
+  onTaskCatalogChanged: (listener) => listen('guide:tasks-catalog-changed', listener),
+  onPricesUpdated: (listener) => listen('guide:prices-updated', listener),
 })
 
 contextBridge.exposeInMainWorld('tarkovGuide', api)

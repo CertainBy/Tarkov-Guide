@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isAllowedRemoteGuideUrl, resolveTaskGuideRequest } from '../src/protocol-assets.mjs'
-import { taskGuideFieldErrors } from '../src/task-feed.mjs'
+import { taskGuideFieldErrors } from '../src/task-catalog.mjs'
 import { DEFAULT_ANCHOR_RADIUS, DEFAULT_HEIGHT_TOLERANCE } from '../web/task-guides.js'
 
 const web = fileURLToPath(new URL('../web/', import.meta.url))
@@ -74,7 +74,7 @@ function checkLocation(entry, task, maps, report) {
 
 export function validateTaskGuides({
   dir = join(web, 'task-guides'), tasksPath = join(web, 'tasks.json'), itemsPath = join(web, 'items.json'),
-  mapsPath = join(web, 'maps.json'), maxImageBytes = 512 * 1024, maxTotalBytes = 50 * 1024 * 1024,
+  mapsPath = join(web, 'maps.json'), maxImageBytes = 512 * 1024, maxTotalBytes = 100 * 1024 * 1024,
   allowOrphans = false,
 } = {}) {
   const errors = []

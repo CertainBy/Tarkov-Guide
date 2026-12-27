@@ -1,5 +1,7 @@
 import { locations } from './landmarks.js'
-import { bearingLabel, headingFromQuaternion, mapKey, matchFloor } from './core.js'
+import { desktopDefaults, opacityPercent } from './desktop-defaults.js'
+import { bearingLabel } from './core.js'
+import { activeRaid, raidTrack, sameShot, shotPlacement } from './raid.js'
 import { createMapCanvas, floorLabel } from './map-canvas.js'
 
 const $ = (id) => document.getElementById(id)
@@ -20,6 +22,28 @@ let queuedSnapshot = null
 let queuedPrefs = null
 let queuedStatus = null
 
+bridge.onSnapshot?.((snapshot) => {
+  if (!initialized) {
+    if (snapshot.explicit || !queuedSnapshot?.explicit) queuedSnapshot = snapshot
+    return
+  }
+  applySnapshot(snapshot)
+})
+bridge.onPrefsChanged?.((payload) => {
+  if (!initialized) {
+    queuedPrefs = payload
+    return
+  }
+  applyPrefs(payload)
+})
+bridge.onStatusUpdated?.((envelope) => {
+  if (!initialized) {
+    queuedStatus = envelope
+    return
+  }
+  applyStatus(envelope)
+})
+
 const [maps, icons, boot] = await Promise.all([
   ...['maps.json', 'icons.json'].map(json),
   bridge.bootstrap(),
@@ -36,13 +60,11 @@ const icon = (n, w = 16) =>
 
 let prefs = Object.assign(
   {
-    overlayOpacity: 0.9,
-    overlayClickThrough: false,
-    overlayFollowRaid: true,
-    overlayHotkeyEnabled: true,
-    overlayHotkey: 'Alt+N',
-    overlayLockHotkeyEnabled: true,
-    overlayLockHotkey: 'Alt+L',
+    overlayOpacity: desktopDefaults.overlayOpacity,
+    overlayClickThrough: desktopDefaults.overlayClickThrough,
+    overlayFollowRaid: desktopDefaults.overlayFollowRaid,
+    overlayHotkey: '',
+    overlayLockHotkey: '',
   },
   boot?.prefs || {},
 )
@@ -52,8 +74,8 @@ const state = {
   floor: Number.isInteger(boot?.snapshot?.floor) ? boot.snapshot.floor : 0,
   side: boot?.snapshot?.side === 'scav' ? 'scav' : 'pmc',
   focusExit: Number.isInteger(boot?.snapshot?.focusExit) ? boot.snapshot.focusExit : -1,
-  position: boot?.snapshot?.position || null,
-  trail: Array.isArray(boot?.snapshot?.trail) ? boot.snapshot.trail : [],
+  position: boot?.snapshot?.position?.automatic ? null : boot?.snapshot?.position || null,
+  trail: boot?.snapshot?.position?.automatic ? [] : boot?.snapshot?.trail || [],
   layers: Object.assign(
     { labels: true, exits: true, danger: true, tasks: true, switches: false },
     boot?.snapshot?.layers || {},
@@ -65,9 +87,9 @@ const state = {
   quests: Array.isArray(boot?.snapshot?.quests) ? boot.snapshot.quests : [],
 }
 
-let lastStatusSeq = 0
+let latestStatus = null
 let lastRaid = ''
-let lastShot = 0
+let lastShot = null
 let hasExplicitPin = false
 
 const grid = $('map')
@@ -88,20 +110,13 @@ const canvas = createMapCanvas({
   ignorePointerSelector: 'button,input,label,.overlay-bar,.ov-zoom',
 })
 
-function recentRaid(raid) {
-  return raid && Date.now() - Date.parse(raid.stamp.replace(' ', 'T')) < 3600000
+function canvasSnapshot() {
+  const { layers, locate, side, focusExit, position, trail, quests } = state
+  return { layers, locate, side, focusExit, position, trail, quests }
 }
 
 function paintOverlay() {
-  canvas.paint({
-    layers: state.layers,
-    locate: state.locate,
-    side: state.side,
-    focusExit: state.focusExit,
-    position: state.position,
-    trail: state.trail,
-    quests: state.quests,
-  })
+  canvas.paint(canvasSnapshot())
   updateHud()
 }
 
@@ -136,24 +151,25 @@ function updateHud() {
   followBtn.setAttribute('aria-pressed', String(followOn))
   followBtn.title = followOn ? '战局自动跟随：开（点此暂停）' : '战局自动跟随：关（点此开启）'
 
-  const pct = Math.round(Math.max(0.5, Math.min(1, Number(prefs.overlayOpacity) || 0.9)) * 100)
+  const pct = opacityPercent(prefs.overlayOpacity)
   const slider = $('ovOpacity')
   if (document.activeElement !== slider) slider.value = String(pct)
   $('ovOpacityVal').textContent = pct + '%'
 
   const locked = Boolean(prefs.overlayClickThrough)
   document.body.classList.toggle('is-locked', locked)
-  const lockKey = prefs.overlayLockHotkey || 'Alt+L'
-  const hideKey = prefs.overlayHotkey || 'Alt+N'
+  const lockKey = prefs.overlayLockHotkey
+  const hideKey = prefs.overlayHotkey
+  const unlock = lockKey ? '按 ' + lockKey + ' 解锁' : '右键托盘图标解锁'
   const lockBtn = $('ovLockBtn')
   lockBtn.innerHTML = icon(locked ? 'lock' : 'lock-open', 14)
   lockBtn.classList.toggle('is-locked', locked)
   lockBtn.setAttribute('aria-pressed', String(locked))
-  lockBtn.title = locked ? '鼠标穿透已开，按 ' + lockKey + ' 解锁' : '开启鼠标穿透（' + lockKey + '）'
+  lockBtn.title = locked ? '鼠标穿透已开，' + unlock : '开启鼠标穿透（' + unlock + '）'
 
   $('ovMainBtn').innerHTML = icon('square-arrow-out-up-right', 14)
   $('ovHideBtn').innerHTML = icon('x', 14)
-  $('ovHideBtn').title = '隐藏悬浮窗（' + hideKey + '）'
+  $('ovHideBtn').title = '隐藏悬浮窗' + (hideKey ? '（' + hideKey + '）' : '')
 
   const zoomBtns = $('ovZoom').querySelectorAll('button')
   if (zoomBtns[0]) zoomBtns[0].innerHTML = icon('scan', 14)
@@ -163,7 +179,7 @@ function updateHud() {
   const banner = $('ovLockBanner')
   banner.hidden = !locked
   if (locked) {
-    banner.innerHTML = icon('lock', 13) + '<span>穿透中 · ' + esc(lockKey) + ' 解锁</span>'
+    banner.innerHTML = icon('lock', 13) + '<span>穿透中 · ' + esc(unlock) + '</span>'
   } else {
     banner.textContent = ''
   }
@@ -194,15 +210,7 @@ function switchMap(nextKey, { floorIndex = 0, resetDynamic = true, fitView = tru
   canvas.setMap(nextKey, {
     floorIndex,
     fitView,
-    snapshot: {
-      layers: state.layers,
-      locate: state.locate,
-      side: state.side,
-      focusExit: state.focusExit,
-      position: state.position,
-      trail: state.trail,
-      quests: state.quests,
-    },
+    snapshot: canvasSnapshot(),
   })
   state.floor = canvas.getFloor()
   updateHud()
@@ -228,108 +236,108 @@ function applySnapshot(snapshot) {
     hasExplicitPin = true
     const targetMap = Object.hasOwn(locations, snapshot.map) ? snapshot.map : state.map
     const targetFloor = Number.isInteger(snapshot.floor) ? snapshot.floor : 0
+    const automatic = snapshot.position?.automatic
     state.focusExit = Number.isInteger(snapshot.focusExit) ? snapshot.focusExit : -1
-    state.position = snapshot.position || null
-    state.trail = Array.isArray(snapshot.trail) ? snapshot.trail : []
+    state.position = automatic ? null : snapshot.position || null
+    state.trail = !automatic && Array.isArray(snapshot.trail) ? snapshot.trail : []
     switchMap(targetMap, { floorIndex: targetFloor, resetDynamic: false, fitView: true })
-    if (Array.isArray(snapshot.focusAt) && snapshot.focusAt.length === 2 && canvas.inMap(snapshot.focusAt)) {
-      canvas.center(snapshot.focusAt, Number(snapshot.focusZoom) > 0 ? Number(snapshot.focusZoom) : 1.45)
+    // A delayed explicit send can outlive its raid. Only the latest scan owns the automatic marker.
+    const data = latestStatus?.data
+    const raid = data && activeRaid(data)
+    const track = raid?.map === targetMap ? raidTrack(data, raid, canvas.inMap) : null
+    lastShot = track?.endpoint || null
+    if (automatic && lastShot) placeShot(lastShot, track.trail, false)
+    const focus = maps[targetMap].exits[state.focusExit]?.at ?? (automatic ? state.position?.at : snapshot.focusAt)
+    if (Array.isArray(focus) && focus.length === 2 && canvas.inMap(focus)) {
+      canvas.center(focus, Number(snapshot.focusZoom) > 0 ? Number(snapshot.focusZoom) : 1.45)
     } else if (state.position?.at && canvas.inMap(state.position.at)) {
       canvas.center(state.position.at, 1.35)
     }
     return
   }
 
-  // Passive context sync from main window: keep quests/layers/side fresh; only mirror map/position when matching or uninitialized.
-  if (snapshot.map === state.map) {
-    if (Number.isInteger(snapshot.focusExit)) state.focusExit = snapshot.focusExit
-    if (snapshot.position && !state.position?.automatic) state.position = snapshot.position
-    if (Array.isArray(snapshot.trail) && !state.trail.length) state.trail = snapshot.trail
-  } else if (!hasExplicitPin && !lastRaid && Object.hasOwn(locations, snapshot.map)) {
-    switchMap(snapshot.map, {
-      floorIndex: Number.isInteger(snapshot.floor) ? snapshot.floor : 0,
-      resetDynamic: false,
-      fitView: true,
-    })
-    return
+  // A passive main-window paint never moves a paused view or replaces an explicit pin.
+  if (prefs.overlayFollowRaid && !hasExplicitPin && !lastRaid) {
+    if (snapshot.map !== state.map && Object.hasOwn(locations, snapshot.map)) {
+      switchMap(snapshot.map, { floorIndex: snapshot.floor ?? 0 })
+    }
+    if (snapshot.map === state.map && !snapshot.position?.automatic) {
+      state.focusExit = snapshot.focusExit ?? -1
+      state.position = snapshot.position || null
+      state.trail = snapshot.trail || []
+    }
   }
   if (prevDanger !== state.layers.danger) void canvas.drawBase(state.layers.danger)
   paintOverlay()
 }
 
-function syncTrail(shots) {
-  const next = []
-  for (const s of shots) {
-    const at = [s.x, s.z]
-    if (!canvas.inMap(at)) continue
-    const prev = next.at(-1)
-    if (prev && Math.hypot(prev.at[0] - at[0], prev.at[1] - at[1]) < 0.5) continue
-    next.push({ at, time: s.time })
-  }
-  state.trail = next.slice(-10)
+function clearAutomaticPosition() {
+  if (!state.position?.automatic) return
+  state.position = null
+  state.trail = []
+  paintOverlay()
 }
 
-function applyStatus(envelope) {
-  if (!envelope) return
-  const seq = Number.isFinite(envelope?.seq) ? envelope.seq : 0
-  const data = Object.hasOwn(envelope, 'data') ? envelope.data : envelope
-  if (!data) return
-  if (seq > 0 && seq < lastStatusSeq) return
-  if (seq > lastStatusSeq) lastStatusSeq = seq
-
-  const raid = data.raid
-  const k = mapKey(raid?.key)
-  const isFresh = recentRaid(raid)
-  const followOn = prefs.overlayFollowRaid !== false
-
-  if (lastRaid !== raid?.stamp && raid && data.mode === 'pve') {
-    lastShot = 0
-    if (isFresh && followOn && k) {
-      hasExplicitPin = false
-      switchMap(k, { floorIndex: 0, resetDynamic: true, fitView: true })
-    } else if (lastRaid && (state.position || state.trail.length)) {
-      state.position = null
-      state.trail = []
+function applyStatus(envelope, resume = false) {
+  if (!envelope?.data || envelope.seq < (latestStatus?.seq ?? 0)) return
+  latestStatus = envelope
+  const raid = activeRaid(envelope.data)
+  if (!raid) {
+    lastRaid = ''
+    lastShot = null
+    clearAutomaticPosition()
+    return
+  }
+  if (!prefs.overlayFollowRaid) {
+    if (lastRaid !== raid.id) {
+      lastRaid = raid.id
+      lastShot = null
+      clearAutomaticPosition()
+    }
+    return
+  }
+  if (lastRaid !== raid.id || resume) {
+    lastRaid = raid.id
+    lastShot = null
+    hasExplicitPin = false
+    switchMap(raid.map)
+  }
+  if (state.map !== raid.map) return
+  const { endpoint, trail } = raidTrack(envelope.data, raid, canvas.inMap)
+  if (!endpoint) {
+    lastShot = null
+    clearAutomaticPosition()
+    return
+  }
+  if (sameShot(endpoint, lastShot)) {
+    if (state.position?.automatic && JSON.stringify(state.trail) !== JSON.stringify(trail)) {
+      state.trail = trail
       paintOverlay()
     }
-    lastRaid = raid.stamp
+    return
   }
+  lastShot = endpoint
+  placeShot(endpoint, trail, state.locate.autoFloor)
+  if (!hasExplicitPin || state.focusExit < 0) canvas.center(state.position.at, 1.35)
+}
 
-  if (data.shot && data.shot.time > lastShot && state.map === k && isFresh && data.mode === 'pve') {
-    lastShot = data.shot.time
-    const batch = Array.isArray(data.shots) && data.shots.length ? data.shots : [data.shot]
-    const valid = batch.filter((s) => canvas.inMap([s.x, s.z]))
-    const endpoint = valid.at(-1)
-    if (endpoint) {
-      syncTrail(valid)
-      const floors = canvas.getFloors()
-      if (state.locate.autoFloor && floors.length > 1) {
-        const targetFloor = matchFloor(maps[state.map], floors, endpoint.x, endpoint.y, endpoint.z)
-        if (targetFloor >= 0 && targetFloor !== canvas.getFloor()) {
-          canvas.setFloor(targetFloor)
-          state.floor = targetFloor
-        }
-      }
-      const heading = endpoint.q ? headingFromQuaternion(canvas.getRegion(), endpoint.q) : null
-      const xyz = 'X ' + endpoint.x + '   Y ' + endpoint.y + '   Z ' + endpoint.z
-      state.position = {
-        at: [endpoint.x, endpoint.z],
-        name: '截图位置',
-        desc: new Date(endpoint.time).toLocaleTimeString('zh-CN') + ' · ' + xyz,
-        xyz,
-        automatic: true,
-        heading,
-      }
-      paintOverlay()
-      canvas.center(state.position.at, 1.35)
-    }
+function placeShot(endpoint, trail, autoFloor) {
+  const { at, xyz, heading, floor } = shotPlacement(endpoint, {
+    map: maps[state.map], floors: canvas.getFloors(), region: canvas.getRegion(), autoFloor,
+  })
+  if (floor >= 0 && floor !== canvas.getFloor()) {
+    canvas.setFloor(floor)
+    state.floor = floor
   }
+  state.position = { at, xyz, heading, name: '截图位置', automatic: true }
+  state.trail = trail
+  paintOverlay()
 }
 
 function applyPrefs(payload) {
-  if (payload?.prefs) {
-    prefs = Object.assign({}, prefs, payload.prefs)
-  }
+  const wasFollowing = prefs.overlayFollowRaid
+  prefs = { ...prefs, ...payload?.prefs }
+  if (!wasFollowing && prefs.overlayFollowRaid) applyStatus(latestStatus, true)
   updateHud()
 }
 
@@ -374,7 +382,7 @@ dragHandle.addEventListener('lostpointercapture', () => {
 })
 
 $('ovOpacity').addEventListener('input', (e) => {
-  const pct = Math.max(50, Math.min(100, Math.round(Number(e.target.value) || 90)))
+  const pct = opacityPercent(e.target.valueAsNumber / 100)
   $('ovOpacityVal').textContent = pct + '%'
   prefs.overlayOpacity = pct / 100
   void bridge.updatePrefs({ overlayOpacity: prefs.overlayOpacity })
@@ -395,10 +403,7 @@ document.addEventListener('click', (e) => {
       break
     }
     case 'toggle-follow': {
-      const next = !(prefs.overlayFollowRaid !== false)
-      prefs.overlayFollowRaid = next
-      updateHud()
-      void bridge.updatePrefs({ overlayFollowRaid: next })
+      void bridge.updatePrefs({ overlayFollowRaid: !prefs.overlayFollowRaid })
       break
     }
     case 'toggle-lock': {
@@ -426,44 +431,14 @@ document.addEventListener('click', (e) => {
   }
 })
 
-bridge.onSnapshot?.((snapshot) => {
-  if (!initialized) {
-    queuedSnapshot = snapshot
-    return
-  }
-  applySnapshot(snapshot)
-})
-bridge.onPrefsChanged?.((payload) => {
-  if (!initialized) {
-    queuedPrefs = payload
-    return
-  }
-  applyPrefs(payload)
-})
-bridge.onStatusUpdated?.((envelope) => {
-  if (!initialized) {
-    queuedStatus = envelope
-    return
-  }
-  applyStatus(envelope)
-})
-
 initialized = true
 canvas.drawContours()
 switchMap(state.map, { floorIndex: state.floor, resetDynamic: false, fitView: true })
-if (boot?.statusEnvelope) applyStatus(boot.statusEnvelope)
-if (queuedPrefs) {
-  applyPrefs(queuedPrefs)
-  queuedPrefs = null
-}
-if (queuedSnapshot) {
-  applySnapshot(queuedSnapshot)
-  queuedSnapshot = null
-}
-if (queuedStatus) {
-  applyStatus(queuedStatus)
-  queuedStatus = null
-}
+if (queuedPrefs) applyPrefs(queuedPrefs)
+applyStatus(queuedStatus?.seq > (boot?.statusEnvelope?.seq ?? 0) ? queuedStatus : boot?.statusEnvelope)
+if (boot?.snapshot?.explicit) applySnapshot(boot.snapshot)
+if (queuedSnapshot) applySnapshot(queuedSnapshot)
+queuedPrefs = queuedStatus = queuedSnapshot = null
 
 let lastGridWidth = grid.clientWidth
 let lastGridHeight = grid.clientHeight

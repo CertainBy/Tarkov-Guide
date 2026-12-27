@@ -1,3 +1,4 @@
+import { shotName } from './shot-name.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,7 +34,7 @@ const folderError = (status) => (err) => err instanceof FolderError && err.statu
 
 test('输入路径后立即扫描，重启保留，重复的默认目录合并，恢复默认不删除图片', async (t) => {
   const { game, custom, config, options, scan, change } = fixture(t)
-  const filename = join(custom, '2026-12-20[15-11]_19.6, 11.4, -34.3_0.png')
+  const filename = join(custom, shotName('19.6, 11.4, -34.3_0.png'))
   writeFileSync(filename, 'untouched')
   assert.equal(scan().shot, null)
   assert.deepEqual(await change({ action: 'save', path: '"' + custom + '"' }), { cancelled: false })

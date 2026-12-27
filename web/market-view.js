@@ -82,11 +82,9 @@ export function marketView(ui, { id } = {}) {
     const pack = item.stack > 1 ? '最多堆叠 ' + number(item.stack) : ''
     const exchange =
       trader && trader.currency !== 'RUB' ? ' · ' + number(trader.amount) + ' ' + esc(trader.currency) : ''
-    const marketTime = blocked
-      ? '跳蚤市场禁售'
-      : !low && !average
-        ? '暂无跳蚤报价'
-        : (stale ? '报价已过期 · ' : '上次扫描 · ') + localTime(scan)
+    const unavailable = blocked ? '跳蚤市场禁售' : !low && !average ? '暂无跳蚤报价' : ''
+    const scanned = (stale ? '报价已过期 · ' : '上次扫描 · ') + localTime(scan)
+    const marketTime = unavailable ? unavailable + (scan ? ' · ' + scanned : '') : scanned
     panel.innerHTML = `<div class="ref-identity">${itemLabel(selected)}</div>
       <div class="ref-meta">${esc([item.group, dims, pack].filter(Boolean).join(' · '))}</div>
       <div class="estimate"><span>每格参考 <small>${basis ? '按' + basis : '无可用价格'}</small></span><strong>${rub(perSlot)}</strong></div>

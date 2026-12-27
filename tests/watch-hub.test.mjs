@@ -167,6 +167,27 @@ test('共用祖先只响应已创建的匹配路径，支持多个缺失分支�
   assert.deepEqual(events, ['logs', 'shots'])
 })
 
+test('合并同一批文件变动，文件名缺失或月份目录变动要求完整核查', (t) => {
+  const { root, shots, start } = fixture(t)
+  const { options, listeners } = controlledWatch(t)
+  const month = join(root, '2026-05')
+  mkdirSync(month)
+  shots.push(root)
+  const batches = []
+  start({ ...options, onChange: (reason, paths) => batches.push({ reason, paths }) })
+  listeners.get(root)('rename', 'one.png')
+  listeners.get(root)('change', Buffer.from('one.png'))
+  listeners.get(month)('rename', 'two.png')
+  t.mock.timers.tick(100)
+  assert.deepEqual(batches, [{ reason: 'shots', paths: [join(root, 'one.png'), join(month, 'two.png')] }])
+  for (const name of [null, '2026-06', '../escape.png']) {
+    listeners.get(root)('rename', name)
+    listeners.get(root)('change', 'three.png')
+    t.mock.timers.tick(100)
+    assert.deepEqual(batches.at(-1), { reason: 'shots', paths: null })
+  }
+})
+
 test('日志与截图独立防抖，共用路径优先截图，关闭后取消计时并忽略迟到事件', (t) => {
   const { root, shots, start } = fixture(t)
   const { options, listeners, events } = controlledWatch(t)

@@ -1,3 +1,4 @@
+import { shotName } from './shot-name.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -49,10 +50,11 @@ const bundleHash = createHash('sha256')
     // Wait for initial PvE raid recognition on Ground Zero
     await page.locator('#area strong').filter({ hasText: '中心区' }).waitFor({ timeout: 5000 })
     await guide.electronApp.evaluate(() => globalThis.__tarkovDesktopApp.reconcileWatchers())
+    assert.equal(await guide.electronApp.evaluate(() => globalThis.__tarkovDesktopApp.scannerThreaded()), true)
 
     // 1a. Real screenshot write must locate in < 1500ms (issue #1 acceptance criterion)
     const startMs = Date.now()
-    writeFileSync(join(game, '2026-12-21[22-50]_14.5, 3.2, -10.97_0, 0, 0, 1_1.png'), '')
+    writeFileSync(join(game, shotName('14.5, 3.2, -10.97_0, 0, 0, 1_1.png')), '')
     await page.locator('#xyz').filter({ hasText: 'X 14.5' }).waitFor({ timeout: 1500 })
     const shotLatency = Date.now() - startMs
     assert.ok(shotLatency < 1500, `expected instant screenshot sync < 1500ms, got ${shotLatency}ms`)
@@ -62,7 +64,7 @@ const bundleHash = createHash('sha256')
     mkdirSync(monthDir, { recursive: true })
     await sleep(180)
     const monthStart = Date.now()
-    writeFileSync(join(monthDir, '2026-12-21[22-51]_25.4, 3.2, -15.1_0, 0, 0, 1_1.png'), '')
+    writeFileSync(join(monthDir, shotName('25.4, 3.2, -15.1_0, 0, 0, 1_1.png')), '')
     await page.locator('#xyz').filter({ hasText: 'X 25.4' }).waitFor({ timeout: 1500 })
     assert.ok(Date.now() - monthStart < 1500, 'YYYY-MM subfolder screenshot should trigger < 1500ms')
 
@@ -76,7 +78,7 @@ const bundleHash = createHash('sha256')
         appLogLine(tRaid2, 'Location: Woods'),
     )
     await sleep(60)
-    writeFileSync(join(game, '2026-12-21[22-52]_-327, 15, 19_0, 0.707, 0, 0.707_1.png'), '')
+    writeFileSync(join(game, shotName('-327, 15, 19_0, 0.707, 0, 0.707_1.png')), '')
     await page.locator('#area strong').filter({ hasText: '森林' }).waitFor({ timeout: 1500 })
     await page.locator('#xyz').filter({ hasText: 'X -327' }).waitFor({ timeout: 1500 })
     assert.ok(Date.now() - raid2Start < 1500, 'fresh raid + shot should locate < 1500ms')
@@ -134,16 +136,44 @@ const bundleHash = createHash('sha256')
     // Isolation check: screenshot STILL updates in < 1500ms even while task log sync is Manual!
     await page.locator('#dialog [data-act="close"]').click()
     const isoStart = Date.now()
-    writeFileSync(join(game, '2026-12-21[22-53]_-252, 15, -37_0, 0.707, 0, 0.707_1.png'), '')
+    writeFileSync(join(game, shotName('-252, 15, -37_0, 0.707, 0, 0.707_1.png')), '')
     await page.locator('#xyz').filter({ hasText: 'X -252' }).waitFor({ timeout: 1500 })
     assert.ok(Date.now() - isoStart < 1500, 'screenshot positioning must stay < 1500ms in manual task mode')
     assert.equal(await page.locator('#navigation .badge').innerText(), '1', 'screenshot sync must not auto-merge tasks in manual mode')
+
+    // Folder changes refresh the source, raid and pending count, never consume pending tasks.
+    const otherLogs = join(guide.root, 'other', 'Logs')
+    const otherSession = join(otherLogs, 'log_manual')
+    mkdirSync(otherSession, { recursive: true })
+    writeFileSync(join(otherSession, 'test application_000.log'),
+      appLogLine(t0, 'Session mode: Pve') + appLogLine(t0, 'Location: Sandbox'))
+    writeFileSync(join(otherSession, 'test push-notifications_000.log'), noteLine(tTask2, 10, thirdTask.id))
+    const folderAction = async (action, message, path) => {
+      await page.locator('[data-act="logfolder:' + action + '"]').click()
+      await page.locator('#logFolderHint').filter({ hasText: message }).waitFor({ timeout: 3000 })
+      assert.equal(await page.locator('#navigation .badge').innerText(), '1', action + ' merged pending tasks')
+      await page.locator('#logFolderRow').filter({ hasText: path }).waitFor({ timeout: 3000 })
+      assert.ok(await page.locator('#settingsTaskLogBtn .pending-dot').isVisible())
+    }
+    await page.locator('#settings').click()
+    await page.locator('[data-act="logfolder:edit"]').click()
+    await page.fill('#logFolderPath', logs)
+    await folderAction('save', '已应用', logs)
+    await guide.setPickLogFolder(otherLogs)
+    await folderAction('pick', '已应用', otherLogs)
+    await page.locator('#area strong').filter({ hasText: '中心区' }).waitFor({ timeout: 2000 })
+    await guide.setPickLogFolder('')
+    await folderAction('pick', '取消', otherLogs)
+    await folderAction('reset', '已恢复', logs)
+    await page.locator('#dialog [data-act="close"]').click()
 
     // Click manual refresh inside Task Manual -> merges secondTask + shows inline feedback inside modal!
     await page.locator('[data-act="tasks"]').first().click()
     await page.locator('#taskSyncLogBtn').click()
     await page.locator('#taskSyncStatus').filter({ hasText: '已同步 1 项任务进度' }).waitFor({ timeout: 3000 })
     assert.equal(await page.locator('#navigation .badge').innerText(), '2')
+    await page.locator('#taskSyncLogBtn').click()
+    await page.locator('#taskSyncStatus').filter({ hasText: '任务进度已是最新' }).waitFor({ timeout: 3000 })
 
     // Reload page in Manual mode -> process-level initialTaskLogSynced prevents re-merging a 3rd task on reload!
     const tTask3 = localStamp(new Date(Date.now() + 300))
@@ -336,8 +366,24 @@ const bundleHash = createHash('sha256')
     writeFileSync(noteLogPath, noteLine(t0, 10, firstTask.id) + noteLine(t1, 10, secondTask.id))
 
     // Meanwhile, with watcher disabled (TARKOV_GUIDE_DISABLE_WATCH=1), 5s fallback STILL locates a new screenshot!
-    writeFileSync(join(gameDir, '2026-12-21[22-59]_12.5, 3.2, -11.5_0, 0, 0, 1_1.png'), '')
+    writeFileSync(join(gameDir, shotName('12.5, 3.2, -11.5_0, 0, 0, 1_1.png')), '')
     await guide.page.locator('#xyz').filter({ hasText: 'X 12.5' }).waitFor({ timeout: 8500 })
+    // A late-opened overlay must start on the first poll and receive the next one even in the tray.
+    const opening = guide.electronApp.waitForEvent('window')
+    await guide.page.locator('#toggleOverlay').click()
+    const overlay = await opening
+    const coords = (x) => overlay.locator('#ovCoords').filter({ hasText: 'X ' + x })
+    await coords(12.5).waitFor({ timeout: 3500 })
+    await guide.electronApp.evaluate(() => globalThis.__tarkovDesktopApp.toggleVisibility())
+    writeFileSync(join(gameDir, shotName('25.4, 3.2, -15.1_0, 0.707, 0, 0.707_1.png')), '')
+    await Promise.all([
+      guide.page.locator('#xyz').filter({ hasText: 'X 25.4' }).waitFor({ timeout: 8100 }),
+      coords(25.4).waitFor({ timeout: 8100 }),
+    ])
+    const latest = await overlay.evaluate(async () => (await window.tarkovOverlay.bootstrap()).statusEnvelope)
+    assert.equal(latest.data.shot.x, 25.4)
+    assert.deepEqual(latest.data.shots.map((shot) => shot.x), [12.5, 25.4])
+    assert.deepEqual(Object.keys(latest.data).sort(), ['mode', 'raid', 'shot', 'shots'])
     assert.equal(
       await guide.page.locator('#navigation .badge').innerText(),
       '1',

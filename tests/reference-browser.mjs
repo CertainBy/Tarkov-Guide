@@ -82,6 +82,9 @@ try {
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽150,000')
 
   value.scan = Date.now() - 86410000
+  const scannedAt = new Date(2026, 1, 3, 4, 5).getTime()
+  sample.prices[bolts].scan = scannedAt
+  sample.prices['59e690b686f7746c9f75e848'].scan = scannedAt
   await guide.setHook((_e, next) => {
     globalThis.__tarkovTestHooks._sample = next
     globalThis.__tarkovTestHooks._updating = true
@@ -91,15 +94,16 @@ try {
   assert.match(await detail.innerText(), /报价已过期/)
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽50,490')
   await p.fill('#marketSearch', '螺栓')
-  assert.match(await detail.innerText(), /暂无跳蚤报价/)
+  assert.match(await detail.innerText(), /暂无跳蚤报价 · 上次扫描 · 2026.02.03 04:05/)
   assert.doesNotMatch(await detail.innerText(), /₽0/)
   await p.fill('#marketSearch', '5.56 M995')
-  assert.match(await detail.innerText(), /跳蚤市场禁售/)
+  assert.match(await detail.innerText(), /跳蚤市场禁售 · 上次扫描 · 2026.02.03 04:05/)
 
   // Delayed in-flight quote update survives closing and reopening market dialog
-  await guide.setHook(() => {
+  await guide.setHook((_event, bolts) => {
+    globalThis.__tarkovTestHooks._sample.prices[bolts].scan = null
     globalThis.__tarkovTestHooks._delayed = true
-  })
+  }, bolts)
   await click('ref:update')
   await click('close')
   await click('market')
@@ -110,6 +114,7 @@ try {
   })
   await p.getByText(/已更新 · 最新扫描/).waitFor()
   assert.match(await detail.innerText(), /螺栓/)
+  await p.waitForFunction(() => document.querySelector('#refDetail .ref-note')?.textContent.trim() === '暂无跳蚤报价')
 
   await p.clock.setFixedTime(new Date(value.scan + 23 * 3600000))
   await p.fill('#marketSearch', 'GPU')

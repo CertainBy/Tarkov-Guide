@@ -32,6 +32,30 @@ try {
   assert.equal(isolation.process, 'undefined')
   assert.deepEqual(isolation.api, ['bootstrap', 'focusMain', 'hide', 'moveBy', 'onPrefsChanged', 'onSnapshot', 'onStatusUpdated', 'updatePrefs'])
 
+  const prefKeys = ['overlayClickThrough', 'overlayFollowRaid', 'overlayHotkey', 'overlayLockHotkey', 'overlayOpacity']
+  const initial = await overlay.evaluate(async () => {
+    window.tarkovOverlay.onPrefsChanged((data) => { window.lastOverlayPrefs = data })
+    return window.tarkovOverlay.bootstrap()
+  })
+  assert.deepEqual(Object.keys(initial.prefs).sort(), prefKeys)
+  assert.deepEqual(Object.keys(initial.statusEnvelope.data).sort(), ['mode', 'raid', 'shot', 'shots'])
+  const saved = await overlay.evaluate(() => window.tarkovOverlay.updatePrefs({ overlayOpacity: 0.9 }))
+  assert.deepEqual(Object.keys(saved).sort(), ['ok', 'prefs'])
+  assert.deepEqual(Object.keys(saved.prefs).sort(), prefKeys)
+  const invalid = await overlay.evaluate(() => window.tarkovOverlay.updatePrefs({ closeToTray: true }))
+  assert.equal(invalid.ok, false)
+  await page.evaluate(() => window.tarkovGuide.syncOverlayContext({
+    map: 'ground-zero', logPath: 'private', explicit: true, layers: { danger: true, logs: 'private' },
+    position: { at: [1, 2], name: '标记', path: 'private', heading: { bearing: 12, screenDeg: 12, extra: 'private' } },
+    quests: [{ map: 'customs', at: [3, 4], taskId: 'private', note: 'private' }, { at: null }],
+    trail: [{ at: [1, 2], time: 3, file: 'private' }, { at: ['wrong'] }],
+  }))
+  const context = await overlay.evaluate(async () => (await window.tarkovOverlay.bootstrap()).snapshot)
+  assert.ok(!JSON.stringify(context).includes('private'))
+  assert.ok(!context.explicit)
+  assert.deepEqual(context.quests, [{ map: 'customs', at: [3, 4] }])
+  assert.deepEqual(context.trail, [{ at: [1, 2], time: 3 }])
+
   const getNativeOverlay = () => electronApp.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL().endsWith('/overlay.html'))
     return win && { top: win.isAlwaysOnTop(), focusable: win.isFocusable(), opacity: win.getOpacity(), bounds: win.getBounds(), visible: win.isVisible() }
@@ -47,6 +71,9 @@ try {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await overlay.waitForFunction(() => window.tarkovOverlay.bootstrap().then(({ prefs }) => prefs.overlayOpacity === 0.5))
+  const notified = await overlay.evaluate(() => window.lastOverlayPrefs)
+  assert.deepEqual(Object.keys(notified.prefs).sort(), prefKeys)
+  assert.equal(notified.prefs.overlayOpacity, 0.5)
   await overlay.waitForTimeout(100)
   assert.equal((await getNativeOverlay()).opacity, 0.5)
   await overlay.locator('#ovOpacity').evaluate((input) => {
@@ -152,7 +179,22 @@ try {
   }))
   assert.deepEqual(bannerAfterUnlock, { hidden: true, display: 'none', text: '' })
 
+  for (const enabled of [false, true]) {
+    await electronApp.evaluate((_e, enabled) => {
+      globalThis.__tarkovTestHooks.registerHotkey = (_accelerator, slot) => slot === 'main'
+      globalThis.__tarkovDesktopApp.applyPrefsUpdate({ overlayLockHotkeyEnabled: enabled, overlayClickThrough: true })
+    }, enabled)
+    await overlay.locator('#ovLockBanner').filter({ hasText: '托盘' }).waitFor({ timeout: 2500 })
+    assert.doesNotMatch(await overlay.innerText('#ovLockBanner'), /Alt\+L/)
+    assert.doesNotMatch(await overlay.locator('#ovHideBtn').getAttribute('title'), /Alt\+N/)
+    assert.doesNotMatch(await page.locator('#toggleOverlay').getAttribute('title'), /Alt\+N/)
+    await page.evaluate(() => window.tarkovGuide.updatePrefs({ overlayClickThrough: false }))
+    await overlay.locator('#ovLockBanner').waitFor({ state: 'hidden' })
+    assert.equal(await overlay.textContent('#ovLockBanner'), '')
+  }
+
   const tray = await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.getTrayMenuLabels())
+  assert.ok(!tray.some((label) => label.includes('Alt+N')))
   for (const label of ['主窗口置顶', '悬浮小窗鼠标穿透', '重置悬浮小窗位置', '退出']) assert.ok(tray.includes(label), label)
   assert.ok(tray.some((label) => label.includes('悬浮小窗')))
 
@@ -176,14 +218,88 @@ try {
   }))
   assert.match(raidView.coords, /X -327/, JSON.stringify(raidView))
   assert.equal(raidView.map, maps[mapKey].name, JSON.stringify(raidView))
+  assert.deepEqual(Object.keys(raidView.received.at(-1).data).sort(), ['mode', 'raid', 'shot', 'shots'])
 
   await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.toggleVisibility())
+  await page.locator('[data-act="position"]:visible').first().click()
+  assert.match(raidView.coords, /°/)
+  for (const enabled of [false, true]) {
+    for (const option of ['heading', 'trail', 'autoFloor']) {
+      await page.locator('#locateOpts [data-act="locopt:' + option + '"]').click()
+      await overlay.waitForFunction(async ([key, value]) => {
+        const { snapshot } = await window.tarkovOverlay.bootstrap()
+        return snapshot.locate?.[key] === value
+      }, [option, enabled], { timeout: 2000 })
+    }
+    await overlay.waitForFunction((value) => document.querySelector('#ovCoords').textContent.includes('°') === value,
+      enabled, { timeout: 2000 })
+    assert.match(await overlay.innerText('#ovCoords'), /X -327/)
+  }
+  await page.locator('#dialog [data-act="close"]').first().click()
+  const push = async (data) => {
+    await guide.setStatusMock(data)
+    await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.pushStatus('overlay-e2e'))
+  }
+  const current = (point) => ({ mode: 'pve', raid: { key: 'bigmap', stamp }, shot: point, shots: [shot, point] })
+  const follow = async (enabled) => {
+    await overlay.locator('#ovFollowBtn').click()
+    await overlay.locator('#ovFollowBtn[aria-pressed="' + enabled + '"]').waitFor({ timeout: 2000 })
+    await page.waitForFunction((expected) => window.tarkovGuide.bootstrap()
+      .then(({ prefs }) => prefs.overlayFollowRaid === expected), enabled)
+  }
+  await follow(false)
+  const paused = { ...shot, x: -309, time: shot.time + 100 }
+  await push(current(paused))
+  await page.locator('#xyz').filter({ hasText: 'X -309' }).waitFor({ timeout: 2000 })
+  await overlay.waitForFunction(() => window.__statusLog.at(-1)?.data.shot?.x === -309)
+  assert.match(await overlay.innerText('#ovCoords'), /X -327/)
+  const otherRaid = { ...current(paused), raid: { key: 'Sandbox', stamp } }
+  await push(otherRaid)
+  await overlay.locator('#ovCoords').waitFor({ state: 'hidden', timeout: 1500 })
+  assert.equal(await overlay.innerText('#overlayMapName'), maps[mapKey].name)
+  assert.equal(await overlay.locator('#markers .you').count(), 0)
+  await push(current(paused))
+  await follow(true)
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -309' }).waitFor({ timeout: 2000 })
+  // A copied or replaced file can share the previous timestamp and still be a different fix.
+  await push(current({ ...paused, x: -312 }))
+  await page.locator('#xyz').filter({ hasText: 'X -312' }).waitFor({ timeout: 2000 })
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -312' }).waitFor({ timeout: 2000 })
+  await follow(false)
+  const sent = { ...shot, x: -327, time: paused.time + 100 }
+  await push(current(sent))
+  await page.locator('#xyz').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
   const sendPromise = page.locator('[data-act="send-overlay"]').first()
   await sendPromise.click()
   await overlay.locator('#overlayMapName').filter({ hasText: maps[mapKey].name }).waitFor()
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
   await overlay.waitForTimeout(120)
   const sentScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
   assert.ok(sentScale > 1, `explicit send-overlay with active position should keep zoomed focus (${sentScale})`)
+  await follow(true)
+  await page.locator('[data-act="tab:exits"]').click()
+  await page.locator('#panel [data-act="exit:17"]').click()
+  await sendPromise.click()
+  const destination = overlay.locator('#markers .destination')
+  await destination.filter({ hasText: 'ZB-1011' }).waitFor({ timeout: 2000 })
+  assert.match(await overlay.innerText('#ovCoords'), /X -327/)
+  await push({ mode: 'regular', shots: [] })
+  await overlay.locator('#ovCoords').waitFor({ state: 'hidden', timeout: 2000 })
+  assert.equal(await overlay.locator('#markers .you').count(), 0)
+  assert.ok(await destination.isVisible())
+  await push(current(sent))
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
+  await push({ ...current(sent), raid: { key: 'bigmap', stamp: new Date(Date.now() - 3605000).toISOString() } })
+  await overlay.locator('#ovCoords').waitFor({ state: 'hidden', timeout: 2000 })
+  assert.equal(await page.locator('#markers .you').count(), 0)
+  // An explicit exit selection is useful after a raid, its old automatic marker is not.
+  await page.evaluate((focusAt) => window.tarkovGuide.sendToOverlay({
+    map: 'customs', focusExit: 17, focusAt, position: { automatic: true, at: [-327, 19], xyz: 'X -327' },
+    trail: [{ at: [-327, 19], time: Date.now() }],
+  }), maps.customs.exits[17].at)
+  await destination.filter({ hasText: 'ZB-1011' }).waitFor({ timeout: 2000 })
+  assert.equal(await overlay.locator('#markers .you').count(), 0)
+  assert.equal(await overlay.locator('#ovCoords').isVisible(), false)
 
   assert.deepEqual(errors, [])
   assert.deepEqual(guide.pageErrors, [])

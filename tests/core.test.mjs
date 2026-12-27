@@ -1,3 +1,4 @@
+import { shotName } from './shot-name.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, writeFileSync, mkdtempSync, mkdirSync, utimesSync, rmSync } from 'node:fs'
@@ -18,6 +19,7 @@ import {
   setProgress,
 } from '../web/core.js'
 import { parseSession, monitor, screenshot } from '../src/guide-monitor.mjs'
+import { readProgress } from '../src/progress.mjs'
 import { locations } from '../web/landmarks.js'
 import maps from '../web/maps.json' with { type: 'json' }
 import tasks from '../web/tasks.json' with { type: 'json' }
@@ -47,7 +49,21 @@ test('PvE only, including profile switches, split events and failed tasks', () =
   )
   assert.equal(parseSession('', mixed).events.length, 0)
 })
-test('manual correction wins over old events and is superseded by newer ones', () => {
+test('大写日志编号与目录共用一个任务，混合大小写只计最新事件且可以保存', () => {
+  const upper = id.toUpperCase()
+  const [entry] = parseSession(time(1) + '|application|Session mode: Pve\n', note(2, 10).replace(id, upper)).events
+  assert.equal(entry.id, id)
+  const state = { log: {}, manual: { [id]: { note: '备忘', status: 'idle' } } }
+  const changes = { [upper]: { stamp: time(3), status: 'done' }, [id]: entry }
+  assert.equal(countPendingLogChanges(state, changes), 1)
+  assert.equal(mergeLog(state, changes), true)
+  assert.deepEqual(state.manual[id], { note: '备忘', status: 'idle' })
+  assert.deepEqual(state.log, { [id]: changes[upper] })
+  assert.equal(countPendingLogChanges(state, changes), 0)
+  assert.deepEqual(readProgress(state), state)
+})
+
+test('手动状态始终保留，更新的日志事件仍独立保存', () => {
   const state = { log: {}, manual: {}, since: time(1) }
   assert.equal(countPendingLogChanges(state, { [id]: { stamp: time(0), status: 'done' } }), 0)
   assert.equal(countPendingLogChanges(state, { invalid: { stamp: time(5), status: 'done' } }), 0)
@@ -62,8 +78,17 @@ test('manual correction wins over old events and is superseded by newer ones', (
   sync(3, 'active')
   assert.equal(statusOf(state, id), 'failed')
   sync(5, 'done')
-  assert.equal(statusOf(state, id), 'done')
+  assert.equal(statusOf(state, id), 'failed')
+  assert.deepEqual(state.log[id], { status: 'done', stamp: time(5) })
   assert.equal(state.manual[id].note, '测试')
+})
+test('pending counts and merges reject the same incomplete log events', () => {
+  const state = { log: {}, manual: {} }
+  for (const event of [null, {}, { status: 'done' }, { stamp: time(3), status: 'unknown' }]) {
+    assert.equal(countPendingLogChanges(state, { [id]: event }), 0)
+    assert.equal(mergeLog(state, { [id]: event }), false)
+  }
+  assert.deepEqual(state.log, {})
 })
 const name = '2026-09-04[18-33]_7.86, 38.06, -27.57_-0.03307, -0.13322, 0.00384, -0.99053_21.87 (0).png'
 test('screenshot filename only. World axes are X, Z', () => {
@@ -193,8 +218,9 @@ test('rescan, partial file recovery and previous raid screenshot expiry', (t) =>
   mkdirSync(log)
   const app = join(log, 'file application_000.log')
   const notes = join(log, 'file push-notifications_000.log')
-  const shot = join(dir, name)
-  const first = time(1) + '|application|Session mode: Pve\n' + time(2) + '|application|Location: Sandbox\n'
+  const shot = join(dir, shotName(name.slice(name.indexOf('_') + 1)))
+  const start = localStamp(new Date(Date.now() - 30000))
+  const first = time(1) + '|application|Session mode: Pve\n' + start + '|application|Location: Sandbox\n'
   writeFileSync(app, first)
   writeFileSync(notes, note(3, 10) + note(4, 12).slice(0, -7))
   writeFileSync(shot, '')

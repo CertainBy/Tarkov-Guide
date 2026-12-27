@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { validateTaskGuides } from '../scripts/validate-task-guides.mjs'
+import { deriveGuideImageUrl } from '../web/task-guides.js'
 
 const taskId = 'a'.repeat(24)
 const goalId = 'b'.repeat(24)
@@ -49,6 +50,70 @@ Image.frombytes('RGB', (240, 135), random.Random(42).randbytes(240*135*3)).save(
   return { root, paths, png, noise, index, args, importer, run, cli }
 }
 
+test('在随包索引中试算、追加和批量导入本地图，校验混合图片与路径归属', (t) => {
+  const { root, paths: { dir }, index, png } = fixture(t)
+  mkdirSync(dir)
+  const original = read('web/task-guides/index.json')
+  for (const entry of original.entries) {
+    for (const image of entry.images) {
+      if (!image.src) continue
+      const target = join(dir, image.src)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join('web/task-guides', image.src), target)
+    }
+  }
+  const { taskId, goalId } = original.entries.find((e) => e.goalId && e.images.every((image) => image.url && !image.src))
+  const remoteFallback = original.entries.flatMap((entry) => entry.images).find((image) => image.url && !image.src)
+  assert.ok(remoteFallback)
+  save(index, original)
+  const cli = (...args) => spawnSync('python', ['scripts/import-task-guide.py', '--out-dir', dir, '--json', ...args],
+    { encoding: 'utf8' })
+  const cmd = ['--input', png, '--task-id', taskId, '--goal-id', goalId,
+    '--id', 'offline-local', '--title', '实景', '--summary', '入口']
+  const dry = cli(...cmd, '--dry-run')
+  assert.equal(dry.status, 0, dry.stderr)
+  assert.deepEqual(read(index), original)
+  const result = cli(...cmd)
+  assert.equal(result.status, 0, result.stderr)
+  const mixed = read(index)
+  const local = mixed.entries.at(-1).images[0]
+  local.url = remoteFallback.url
+  save(index, mixed)
+  assert.equal(deriveGuideImageUrl(local, { onlineEnabled: false }), 'task-guides/offline-local-01.webp')
+  const batch = join(root, 'batch.json')
+  const entry = { taskId, goalId, title: '位置', summary: '门口', input: png }
+  save(batch, [{ ...entry, id: 'local-one' }, { ...entry, id: 'local-two' }])
+  const added = cli('--batch', batch)
+  assert.equal(added.status, 0, added.stderr)
+  const final = read(index)
+  assert.deepEqual(final.entries.slice(0, original.entries.length), original.entries)
+  assert.deepEqual(validateTaskGuides({ dir }).errors, [])
+  const conflict = cli(...cmd, '--id', 'collision', '--slug', 'offline-local')
+  assert.equal(conflict.status, 2)
+  assert.match(conflict.stderr, /占用/)
+  assert.deepEqual(read(index), final)
+  const target = original.entries.find((e) => e.taskId === taskId && e.goalId === goalId && e.images[0].url)
+  const urls = (data) => data.entries.flatMap((e) => e.images.map((image) => image.url).filter(Boolean))
+  for (let i = 0; i < 2; i++) {
+    const same = cli(...cmd, '--id', target.id)
+    assert.equal(same.status, 0, same.stderr)
+    const merged = read(index)
+    assert.deepEqual(urls(merged), urls(final))
+    const entry = merged.entries.find((e) => e.id === target.id)
+    assert.ok(entry.images[0].src)
+    assert.equal(entry.images.filter((image) => image.src).length, 1)
+    assert.deepEqual(validateTaskGuides({ dir }).errors, [])
+  }
+  for (const invalid of [{}, { src: '../a.webp' }, { url: 'https://example.org/a.jpg' }]) {
+    final.entries.at(-1).images[0] = invalid
+    save(index, final)
+    const rejected = cli(...cmd)
+    assert.equal(rejected.status, 2)
+    assert.match(rejected.stderr, /local-two.*images\[0\].*(src|url)/)
+    assert.deepEqual(read(index), final)
+  }
+})
+
 test('PNG 试算不写盘，导入保留比例并清除 EXIF，超限降质量，小图不放大，同 id 原位更新', (t) => {
   const { paths, noise, index, args, run, cli } = fixture(t)
   const inputs = [...args, '--input', noise, '--caption', '路线', '--caption', '门口',
@@ -87,6 +152,75 @@ with Image.open(sys.argv[1]) as image:
   assert.equal(entries[0].heightTolerance, 2)
   assert.deepEqual(validateTaskGuides(paths), { ok: true, errors: [], entries: 1, images: 2, totalBytes: report.outputBytes })
   assert.equal(cli().status, 0)
+  const old = join(paths.dir, 'factory/door-02.webp')
+  const before = readFileSync(old)
+  assert.deepEqual(run(...args, '--dry-run').obsolete, ['factory/door-02.webp'])
+  assert.deepEqual(readFileSync(old), before)
+  assert.equal(read(index).entries[0].images.length, 2)
+  run(...args)
+  assert.equal(existsSync(old), false)
+  assert.equal(read(index).entries[0].images.length, 1)
+  assert.deepEqual(validateTaskGuides(paths).errors, [])
+})
+
+test('混合图缩减时撤下第二张本地图，保留在线引用且不会移动其他条目的共享文件', (t) => {
+  const { paths, index, args, run, noise } = fixture(t)
+  const url = 'https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/a/a1/Door.jpg'
+  run(...args, '--input', noise, '--caption', '路线', '--caption', '转角')
+  const data = read(index)
+  const second = data.entries[0].images[1]
+  const local = join(paths.dir, second.src)
+  second.url = url
+  save(index, data)
+  run(...args)
+  const reduced = read(index).entries[0]
+  assert.equal(reduced.images.filter((image) => image.src).length, 1)
+  assert.equal(reduced.images[1].url, url)
+  assert.equal(reduced.images[1].caption, '转角')
+  assert.equal(existsSync(local), false)
+  assert.deepEqual(validateTaskGuides(paths).errors, [])
+  run(...args, '--input', noise)
+  data.entries.push({ ...data.entries[0], id: 'other', images: [second] })
+  save(index, data)
+  const bytes = readFileSync(local)
+  run(...args)
+  assert.equal(read(index).entries[0].images.filter((image) => image.src).length, 1)
+  assert.deepEqual(readFileSync(local), bytes)
+  assert.deepEqual(validateTaskGuides(paths).errors, [])
+})
+
+test('攻略换名只清理被替换且不再引用的图片，原有共享文件和未登记文件均保留', (t) => {
+  const { paths, index, args, run } = fixture(t)
+  run(...args)
+  const data = read(index)
+  data.entries.push({ ...data.entries[0], id: 'shared' })
+  save(index, data)
+  const shared = join(paths.dir, 'factory/door-01.webp')
+  const unknown = join(paths.dir, 'factory/door-02.webp')
+  const before = readFileSync(shared)
+  writeFileSync(unknown, 'other')
+  run(...args, '--slug', 'new-door')
+  assert.deepEqual(readFileSync(shared), before)
+  assert.equal(readFileSync(unknown, 'utf8'), 'other')
+  assert.ok(existsSync(join(paths.dir, 'factory/new-door-01.webp')))
+})
+
+test('预检拟清理的旧图时拒绝指向输出目录外的链接，索引与原文保持不变', (t) => {
+  const { root, paths, index, args, run, importer } = fixture(t)
+  run(...args)
+  const external = join(root, 'outside')
+  mkdirSync(external)
+  symlinkSync(external, join(paths.dir, 'woods'), 'junction')
+  const original = join(external, 'door-01.webp')
+  writeFileSync(original, 'outside')
+  const data = read(index)
+  data.entries[0].images.push({ src: 'woods/door-01.webp' })
+  save(index, data)
+  const result = spawnSync('python', [...importer, ...args], { encoding: 'utf8' })
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /图片路径越界/)
+  assert.deepEqual(read(index), data)
+  assert.equal(readFileSync(original, 'utf8'), 'outside')
 })
 
 test('批量导入按配置文件解析相对路径，拒绝错误引用、越界文件名和路径冲突，失败不写入', (t) => {

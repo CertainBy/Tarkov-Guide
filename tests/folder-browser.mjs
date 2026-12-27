@@ -1,3 +1,4 @@
+import { shotName } from './shot-name.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -19,7 +20,7 @@ writeFileSync(
     start +
     '|application|[Transit] Flag:None, Count:0, Locations:Sandbox -> \n',
 )
-writeFileSync(join(month, '2026-12-20[12-00]_14.5, 3.2, -10.97_0.png'), '')
+writeFileSync(join(month, shotName('14.5, 3.2, -10.97_0.png')), '')
 writeFileSync(join(other, 'EscapeFromTarkov_test.jpg'), '')
 
 try {
@@ -75,7 +76,7 @@ try {
   assert.ok(!(await page.locator('#shotFolders').innerText()).includes(other))
   assert.equal(await page.locator('#folderPath').isVisible(), false)
 
-  writeFileSync(join(game, '2026-12-20[12-01]_11.4, 21, 9_0.png'), '')
+  writeFileSync(join(game, shotName('11.4, 21, 9_0.png')), '')
   await page.locator('#shotStatus').filter({ hasText: 'X 11.4' }).waitFor({ timeout: 8500 })
 
   // Manual game log folder selection in Settings (including auto-resolving Steam build\Logs)
@@ -94,6 +95,15 @@ try {
   await click('close')
   await page.locator('#settings').click()
   await page.locator('#logStatus').filter({ hasText: '已找到日志目录' }).waitFor()
+  const slider = page.locator('#settingsOverlayOpacity')
+  const originalSlider = await slider.elementHandle()
+  await slider.press('ArrowLeft')
+  await page.waitForFunction(async () => (await window.tarkovGuide.bootstrap()).prefs.overlayOpacity === 0.85)
+  await page.locator('#settingsOverlayOpacityVal').filter({ hasText: '85%' }).waitFor()
+  assert.ok(await originalSlider.evaluate((input) => input.isConnected && input === document.activeElement),
+    'updating opacity must keep the active slider connected through preference feedback')
+  await slider.press('ArrowRight')
+  await page.locator('#settingsOverlayOpacityVal').filter({ hasText: '90%' }).waitFor()
   await guide.setPickLogFolder(steamGame)
   await click('logfolder:pick')
   await page.locator('#logFolderHint').filter({ hasText: 'Logs 子目录' }).waitFor()
@@ -103,7 +113,13 @@ try {
   await page.locator('#logFolderHint').filter({ hasText: '取消' }).waitFor()
   await click('logfolder:edit')
   await page.fill('#logFolderPath', join(root, 'no-such-logs'))
-  await click('logfolder:save')
+  await page.locator('#logFolderPath').evaluate((input) => input.setSelectionRange(2, 6))
+  await guide.setHook(() => globalThis.__tarkovDesktopApp.applyPrefsUpdate({ closeToTray: true }))
+  await page.locator('[data-act="pref:closeToTray"].on').waitFor()
+  assert.deepEqual(await page.locator('#logFolderPath').evaluate((input) =>
+    [input.value, input === document.activeElement, input.selectionStart, input.selectionEnd]),
+  [join(root, 'no-such-logs'), true, 2, 6])
+  await page.locator('#logFolderPath').press('Enter')
   await page.locator('#logFolderHint').filter({ hasText: '找不到' }).waitFor()
   await click('logfolder:reset')
   await page.locator('#logFolderHint').filter({ hasText: '恢复自动检测' }).waitFor()

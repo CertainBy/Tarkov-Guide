@@ -73,14 +73,18 @@ export function resolveTaskGuidePaths(urlString, { dataTaskGuidesDir, webTaskGui
   return { ...request, overridePath, bundlePath }
 }
 
-export async function taskGuideResponse({ overridePath, bundlePath, mimeType }) {
-  const headers = {
+export function assetHeaders(mimeType, cacheControl = 'no-cache') {
+  return {
     'Content-Type': mimeType,
     'Content-Security-Policy': CSP_HEADER,
     'Cross-Origin-Resource-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': cacheControl,
   }
+}
+
+export async function taskGuideResponse({ overridePath, bundlePath, mimeType }) {
+  const headers = assetHeaders(mimeType)
   for (const path of [overridePath, bundlePath]) {
     if (!path) continue
     try {

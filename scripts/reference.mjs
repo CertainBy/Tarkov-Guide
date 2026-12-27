@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { priceSnapshot } from '../web/market.js'
 import { equipment } from './equipment.mjs'
 
-const load = (name) => JSON.parse(readFileSync('.work/' + name + '.json', 'utf8')).data
+const work = process.env.TARKOV_WORK_DIR || '.work'
+const load = (name) => JSON.parse(readFileSync(work + '/' + name + '.json', 'utf8')).data
 const save = (name, value) => writeFileSync('web/' + name + '.json', JSON.stringify(value))
 const raw = load('items')
 const zh = load('items_zh')

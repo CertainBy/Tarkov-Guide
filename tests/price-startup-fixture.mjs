@@ -1,5 +1,5 @@
 // Install the transport before the real main process starts, so even the first request is local.
-import bundle from '../web/prices.json' with { type: 'json' }
+import { priceItems } from './price-data.mjs'
 
 const hooks = globalThis.__tarkovTestHooks = {
   calls: [],
@@ -11,9 +11,7 @@ const hooks = globalThis.__tarkovTestHooks = {
       hooks.respond = (price, scan) => {
         delete hooks.respond
         if (!price) return reject(new Error('offline'))
-        const items = Object.keys(bundle.prices).map((id) => ({
-          id, types: [], lastScan: new Date(scan).toISOString(), lastLowPrice: price,
-        }))
+        const items = priceItems(price, scan)
         resolve(Response.json({ data: { items } }))
       }
     })

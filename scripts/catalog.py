@@ -56,12 +56,18 @@ def floor_extents(key, g, info):
         result.append({'layer': ground, 'height': g['heightRange']})
     return result
 
+def build_tasks():
+    subprocess.run(['node', str(Path(__file__).with_name('build-tasks.mjs'))], check=True)
+
+
+if args.tasks_only:
+    build_tasks()
+    raise SystemExit(0)
+
 ms = db('maps')['maps']
-base = {'night-factory':'factory','ground-zero-21':'ground-zero','ground-zero-tutorial':'ground-zero','the-lab-dark':'the-lab'}
-maps = {k:base.get(v['normalizedName'],v['normalizedName']) for k,v in ms.items()}
-if not args.tasks_only:
-    geo = {a['normalizedName']:a['maps'][0] for a in read('geo')}
-    label, en = loc('maps'), db('maps_en')
+base = {'night-factory', 'ground-zero-21', 'ground-zero-tutorial', 'the-lab-dark'}
+geo = {a['normalizedName']:a['maps'][0] for a in read('geo')}
+label, en = loc('maps'), db('maps_en')
 condition = {
  'D-2':'在地下指挥区拉电闸，再走雷达站方向的长通道，到大门旁按按钮等门打开。',
  'Sewer Manhole':'不能装备背包。先转移贵重物品，检查背包栏为空。',
@@ -106,8 +112,8 @@ def requirement(e):
     if name in condition:return condition[name]
     if 'Elevator' in name:return '先给对应电梯送电，再叫梯，开门后进轿厢按下撤离按钮。'
     return condition.get(name,'以本局撤离清单为准。进入范围后停留到绿色倒计时归零。')
-catalog = json.loads((web / 'maps.json').read_text('utf-8')) if args.tasks_only else {}
-for id,m in (() if args.tasks_only else ms.items()):
+catalog = {}
+for id,m in ms.items():
     k=m['normalizedName']
     if k in base:continue
     g=geo[k]
@@ -137,98 +143,7 @@ for id,m in (() if args.tasks_only else ms.items()):
     if len(info['layers']) + bool(info.get('ground')) > 1:
         info['floorExtents'] = floor_extents(k, g, info)
     catalog[k]=info
-if not args.tasks_only:
-    dump('maps',catalog)
-if args.maps_only:
-    raise SystemExit(0)
-
-quest, tdb, tr, trNames = loc('tasks'), db('tasks')['tasks'],db('traders'),db('traders_en')
-read_zh, read_en = db('tasks_zh'), db('tasks_en')
-item_zh, item_en = db('items_zh'), db('items_en')
-items={}
-
-# Use Electron's URL policy and WHATWG parser for the entire batch in one Node call.
-links = [t.get('wikiLink') for t in tdb.values()]
-valid_links = json.loads(subprocess.run(
-    ['node', '--input-type=module', '-e', """
-        import { readFileSync } from 'node:fs'
-        import { isAllowedExternalUrl } from './src/protocol-assets.mjs'
-        console.log(JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).map(isAllowedExternalUrl)))
-    """], input=json.dumps(links), encoding='utf-8', stdout=subprocess.PIPE, check=True
-).stdout)
-
-def needed_keys(task):
-    groups = []
-    source = task.get('neededKeys')
-    for group in source if isinstance(source, list) else []:
-        if not isinstance(group, dict) or not isinstance(group.get('keys'), list):
-            continue
-        keys = list(dict.fromkeys(code for code in group['keys']
-                                  if isinstance(code, str) and re.fullmatch('[0-9a-fA-F]{24}', code)))
-        if keys:
-            key = maps.get(group['map']) if isinstance(group.get('map'), str) else None
-            groups.append(dict(map=key if key in catalog else '', keys=keys))
-    return groups
-
-def requirement_items(o):
-    kind=o['type']
-    groups={'giveItem':'give','giveQuestItem':'give','buildWeapon':'give',
-            'plantItem':'plant','plantQuestItem':'plant','mark':'plant'}
-    # A "find" objective is evidence for the same hand-in, never another unit to reserve.
-    if kind not in groups:
-        return None
-    ids=o.get('items') or [o.get('questItem') or o.get('markerItem') or o.get('item')]
-    for code in ids:
-        name=code+' Name'
-        short=code+' ShortName'
-        english=item_en.get(name) or read_en.get(name)
-        items[code]={'name':item_zh.get(name) or (quest(name) if name in read_en else english),
-                     'en':english,'short':item_zh.get(short) or item_en.get(short) or ''}
-    flags=[]
-    if o.get('foundInRaid'): flags.append('战局中找到')
-    if kind.endswith('QuestItem'): flags.append('任务专用')
-    if kind=='buildWeapon': flags.append('按要求改装')
-    if kind=='mark': flags.append('标记')
-    if o.get('dogTagLevel'): flags.append(f"狗牌 ≥ {o['dogTagLevel']} 级")
-    if o.get('minDurability'): flags.append(f"耐久 ≥ {o['minDurability']}%")
-    if o.get('maxDurability',100)<100: flags.append(f"耐久 ≤ {o['maxDurability']}%")
-    if o.get('optional'): flags.append('可选')
-    return dict(group=groups[kind],ids=sorted(set(ids)),flags=flags)
-out=[]
-for (id,t), valid_link in zip(tdb.items(), valid_links, strict=True):
-    obj=[]
-    areas={maps.get(t.get('map'))}
-    for o in t['objectives']:
-        p=[]
-        for z in o.get('zones',[]):
-            k=maps.get(z.get('map'))
-            if k and z.get('position'):
-                v=[k,*point(z['position']),round(z['position']['y'],1)]
-                if v not in p:p.append(v)
-                areas.add(k)
-        areas.update(maps.get(m) for m in o.get('maps',[]))
-        desc=quest(o['description'])
-        if desc==o['description']:desc='请核对游戏内目标 · '+o['type']
-        obj.append(dict(id=o['id'],name=desc,n=o.get('count') or 1,optional=o.get('optional',False),points=p))
-        requirement_data=requirement_items(o)
-        if requirement_data: obj[-1]['supply']=requirement_data
-    out.append(dict(id=id,name=quest(t['name']),en=read_en.get(t['name'],t['normalizedName']),
-        trader=trNames.get(tr.get(t['trader'],{}).get('name'),'其他'),level=t.get('minPlayerLevel',1),
-        maps=sorted(areas-{None}),goals=obj,needs=[a['task'] for a in t['taskRequirements'] if a.get('status')==['complete']]))
-    if valid_link:
-        out[-1]['wikiLink'] = t['wikiLink']
-    if groups := needed_keys(t):
-        out[-1]['neededKeys'] = groups
-
-# Keys can also be supplies. Apply the key translation order after collecting all supplies.
-for task in out:
-    for group in task.get('neededKeys', []):
-        for code in group['keys']:
-            name, short = code + ' Name', code + ' ShortName'
-            english = item_en.get(name) or read_en.get(name)
-            items[code] = dict(name=item_zh.get(name) or read_zh.get(name) or english, en=english,
-                               short=item_zh.get(short) or read_zh.get(short) or item_en.get(short) or read_en.get(short) or '')
-dump('tasks',out)
-dump('items',items)
-if not args.tasks_only:
-    subprocess.run(['node', 'scripts/reference.mjs'], check=True)
+dump('maps', catalog)
+if not args.maps_only:
+    build_tasks()
+    subprocess.run(['node', str(Path(__file__).with_name('reference.mjs'))], check=True)

@@ -5,12 +5,32 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { buildTaskCatalog, taskFeed } from '../src/task-feed.mjs'
+import { catalogPreview, previewDetail } from '../src/task-preview.mjs'
 
 const taskId = 'a'.repeat(24)
 const goalId = 'b'.repeat(24)
 const itemId = 'c'.repeat(24)
 const mapKeys = ['factory', 'ground-zero', 'the-lab', 'woods']
 const day = 86400000
+
+test('随包 PvE 目录保留狗牌变体、掷弹兵商人等级及无地图任务的不同范围', () => {
+  const items = JSON.parse(readFileSync(new URL('../web/items.json', import.meta.url)))
+  const tasks = JSON.parse(readFileSync(new URL('../web/tasks.json', import.meta.url)))
+  const task = name => tasks.find(t => t.en === name)
+  const usec = '6ab60a4d5c0779ba1e0aabad'
+  assert.equal(items[usec].en, 'Dogtag USEC')
+  for (const name of ['The Punisher - Part 6', 'Trophies']) {
+    const matching = task(name).goals.filter(g => g.supply?.ids.includes(usec))
+    assert.equal(matching.length, 1)
+    assert.match(matching[0].name, /USEC/)
+    assert.equal(matching[0].n, 10)
+  }
+  assert.equal(task('Grenadier').mapScope, 'general')
+  assert.ok(task('Grenadier').requirements.includes('商人等级 · Prapor ≥ 2'))
+  assert.equal(task('A Bitter Victory').mapScope, 'unknown')
+  assert.ok(tasks.every(t => Array.isArray(t.requirements) && (t.maps.length
+    ? t.mapScope === 'specific' : ['general', 'unknown'].includes(t.mapScope))))
+})
 
 function sources() {
   const task = {
@@ -61,7 +81,10 @@ test('转换 PvE 数据保留等级零、完成前置和已知地图，坐标按
   assert.deepEqual(catalog, {
     tasks: [{
       id: taskId, name: '新任务', en: 'First task', trader: 'Therapist', level: 0,
-      maps: mapKeys, needs: [goalId],
+      maps: mapKeys, mapScope: 'specific', needs: [goalId],
+      requirements: [
+        '前置任务 · 「' + goalId + '」已完成', '前置状态 · 「active」进行中', '前置状态 · 「mixed」已完成或已失败',
+      ],
       goals: [{
         id: goalId, name: '上交物品', n: 1, optional: false,
         points: [['ground-zero', 1.12, -3.62, 4.2], ['the-lab', 1.38, -1.38, -4.8]],
@@ -109,6 +132,122 @@ test('任务链接与钥匙按地图转换，稳定去重并收录仅由钥匙�
     assert.equal('wikiLink' in clean, false)
     assert.equal('neededKeys' in clean, false)
   }
+})
+
+test('目录转换统一任务编号及其前置任务的大小写', () => {
+  const raw = sources()
+  const task = raw.tasks.data.tasks[taskId]
+  raw.tasks.data.tasks = { [taskId.toUpperCase()]: task }
+  task.taskRequirements = [{ task: goalId.toUpperCase(), status: ['complete'] }]
+  const [result] = buildTaskCatalog(raw, { mapKeys }).tasks
+  assert.equal(result.id, taskId)
+  assert.deepEqual(result.needs, [goalId])
+})
+
+test('只将单一完成关系用于跳转，其余状态、等级、声望、对话和未命名全局变量均保留', () => {
+  const raw = sources()
+  const tasks = raw.tasks.data.tasks
+  const task = tasks[taskId]
+  const previous = '1'.repeat(24)
+  tasks[previous] = { ...task, name: 'before', objectives: [] }
+  raw.tasks_zh.data.before = '第一步'
+  Object.assign(task, {
+    taskRequirements: [{ task: previous, status: ['active', 'complete'] }, { task: goalId, status: ['failed'] }],
+    traderRequirements: [
+      { trader: 'tr', requirementType: 'level', compareMethod: '>=', value: 2 },
+      { trader: 'tr', requirementType: 'reputation', compareMethod: '<=', value: -1 },
+    ],
+    otherRequirements: [
+      { type: 'dialogue', traders: ['tr'] },
+      { type: 'globalVariable', variableId: itemId, compareMethod: '>=', value: 3 },
+    ],
+    factionName: 'USEC', availableDelaySecondsMin: 1800, availableDelaySecondsMax: 2100, category: 'special',
+  })
+  const [result] = buildTaskCatalog(raw, { mapKeys }).tasks
+  assert.deepEqual(result.needs, [])
+  assert.equal(result.category, 'special')
+  assert.deepEqual(result.requirements, [
+    '前置状态 · 「第一步」进行中或已完成', '前置状态 · 「' + goalId + '」已失败',
+    '商人等级 · Therapist ≥ 2', '商人声望 · Therapist ≤ -1', '商人对话 · 与 Therapist 交谈',
+    '全局变量 · ' + itemId + ' ≥ 3（具体含义请核对游戏）', '阵营 · USEC', '解锁等待 · 30 分钟 至 35 分钟',
+  ])
+})
+
+test('地图范围区分通用射击目标、未知地点、竞技场和不支持的地图', () => {
+  const raw = sources()
+  const task = raw.tasks.data.tasks[taskId]
+  const shot = { id: goalId, type: 'shoot', description: 'goal', maps: [], zones: [], targetNames: ['Any'] }
+  function scope(map, goal) {
+    task.map = map
+    task.objectives = [{ ...shot, ...goal }]
+    return buildTaskCatalog(raw, { mapKeys }).tasks[0].mapScope
+  }
+  raw.tasks_en.data.goal = 'Eliminate any target with hand grenades or grenade launchers'
+  assert.equal(scope(null), 'general')
+  assert.equal(scope(undefined), 'unknown')
+  assert.equal(scope('extra'), 'unknown')
+  assert.equal(scope(null, { maps: ['extra'] }), 'unknown')
+  assert.equal(scope(null, { zones: [{ map: 'unknown' }] }), 'unknown')
+  assert.equal(scope(null, { maps: undefined }), 'unknown')
+  assert.equal(scope(null, { targetNames: ['Boss'] }), 'unknown')
+  assert.equal(scope(null, { type: 'visit' }), 'unknown')
+  assert.equal(scope(null, { type: 'findItem' }), 'general')
+  assert.equal(scope(null, { maps: ['forest'] }), 'specific')
+  raw.tasks_en.data.goal = 'Eliminate enemies in Arena'
+  assert.equal(scope(null), 'unknown')
+})
+
+test('商人、对话、变量、非完成前置和地图覆盖率分别保护最近的缓存', async (t) => {
+  const { raw, options } = fixture(t)
+  const task = raw.tasks.data.tasks[taskId]
+  const feed = taskFeed(options)
+  task.minPlayerLevel = 6
+  task.objectives[0].count = 5
+  task.objectives[0].foundInRaid = true
+  task.traderRequirements = [{ trader: 'tr', requirementType: 'level', compareMethod: '>=', value: 3 }]
+  task.otherRequirements = [
+    { type: 'dialogue', traders: ['tr'] },
+    { type: 'globalVariable', compareMethod: '>=', variableId: goalId, value: 1 },
+  ]
+  task.taskRequirements = [{ task: goalId, status: ['active', 'failed'] }]
+  const saved = await feed.update()
+  const disk = readFileSync(options.cache)
+  for (const patch of [
+    { minPlayerLevel: undefined }, { objectives: [{ ...task.objectives[0], count: undefined }] },
+    { objectives: [{ ...task.objectives[0], foundInRaid: undefined }] },
+    { traderRequirements: [] }, { taskRequirements: [] },
+    { otherRequirements: task.otherRequirements.slice(1) }, { otherRequirements: task.otherRequirements.slice(0, 1) },
+    { map: null, objectives: [{ ...task.objectives[0], zones: [] }] },
+  ]) {
+    raw.tasks.data.tasks[taskId] = { ...task, ...patch }
+    await assert.rejects(feed.update({ confirm: () => assert.fail('无效数据不应进入预览') }), /不完整/)
+    assert.deepEqual(feed.current(), saved)
+    assert.deepEqual(readFileSync(options.cache), disk)
+  }
+})
+
+test('前置条件、Wiki 链接和钥匙覆盖率分别保护随包资料、已成功更新的缓存及其离线重启', async (t) => {
+  const { raw, options } = fixture(t)
+  const task = raw.tasks.data.tasks[taskId]
+  task.wikiLink = 'https://example.org/wiki/Keys'
+  task.neededKeys = [{ map: 'night', keys: [itemId] }]
+  task.taskRequirements = [{ task: goalId, status: ['complete'] }]
+  const feed = taskFeed(options)
+  const good = await feed.update()
+  const bytes = readFileSync(options.cache)
+  for (const field of ['taskRequirements', 'wikiLink', 'neededKeys']) {
+    const original = task[field]
+    delete task[field]
+    await assert.rejects(feed.update({ force: true }), /不完整/)
+    assert.deepEqual(feed.current(), good)
+    assert.deepEqual(readFileSync(options.cache), bytes)
+    assert.deepEqual(taskFeed(options).current().tasks, good.tasks)
+    task[field] = original
+  }
+  const bundled = buildTaskCatalog(raw, { mapKeys })
+  const next = fixture(t, bundled)
+  await assert.rejects(taskFeed(next.options).update(), /不完整/)
+  assert.equal(existsSync(next.options.cache), false)
 })
 
 test('六种物资目标使用非空编号列表或对应的备用编号，保留标志顺序、译名回退和可选数量', () => {
@@ -187,7 +326,8 @@ test('启动离线读取，八个请求共用一次更新，目录快照与内�
   raw.tasks.data.tasks[taskId].objectives[0].zones[0].position.y = -0.01
   const feed = taskFeed(options)
   const initial = feed.current()
-  assert.deepEqual(initial, { ...bundled, source: 'bundle', updatedAt: null, revision: 1 })
+  assert.match(initial.version, /^PvE [0-9a-f]{10}$/)
+  assert.deepEqual(initial, { ...bundled, version: initial.version, source: 'bundle', updatedAt: null, revision: 1 })
   initial.tasks.pop()
   initial.items[itemId].name = '修改'
   assert.deepEqual(feed.current().tasks, bundled.tasks)
@@ -200,7 +340,8 @@ test('启动离线读取，八个请求共用一次更新，目录快照与内�
   assert.equal(snapshot.tasks[0].goals[0].points[0][3], -0)
   assert.deepEqual(calls.sort(), Object.keys(raw).sort())
   const catalog = buildTaskCatalog(raw, { mapKeys })
-  const expected = { ...catalog, source: 'cache', updatedAt: clock.time, revision: 2 }
+  assert.notEqual(snapshot.version, initial.version)
+  const expected = { ...catalog, version: snapshot.version, source: 'cache', updatedAt: clock.time, revision: 2 }
   assert.deepEqual(snapshot, expected)
   snapshot.tasks[0].goals[0].supply.ids.pop()
   snapshot.items[itemId].name = '修改'
@@ -222,6 +363,7 @@ test('启动离线读取，八个请求共用一次更新，目录快照与内�
 test('成功下载冷却 60 秒，强制更新跳过冷却，重置同步清除缓存和冷却', async (t) => {
   const { options, clock, calls, bundled } = fixture(t)
   const feed = taskFeed(options)
+  const { version } = feed.current()
   const first = await feed.update()
   clock.time += 59999
   assert.deepEqual(await feed.update(), first)
@@ -231,7 +373,7 @@ test('成功下载冷却 60 秒，强制更新跳过冷却，重置同步清除�
   assert.equal((await feed.update({ force: true })).revision, 4)
   assert.equal(calls.length, 24)
   const reset = feed.reset()
-  assert.deepEqual(reset, { ...bundled, source: 'bundle', updatedAt: null, revision: 5 })
+  assert.deepEqual(reset, { ...bundled, version, source: 'bundle', updatedAt: null, revision: 5 })
   assert.equal(existsSync(options.cache), false)
   reset.tasks[0].name = '修改'
   assert.deepEqual(feed.current().tasks, bundled.tasks)
@@ -242,10 +384,11 @@ test('成功下载冷却 60 秒，强制更新跳过冷却，重置同步清除�
 
 test('任一内置文件的原始内容变化都会使旧缓存失效，缓存时间或格式无效时退回内置目录', async (t) => {
   const { options, bundled } = fixture(t)
+  const { version } = taskFeed(options).current()
   await taskFeed(options).update()
   const cached = readJson(options.cache)
   const fallback = () => assert.deepEqual(taskFeed(options).current(), {
-    ...bundled, source: 'bundle', updatedAt: null, revision: 1,
+    ...bundled, version, source: 'bundle', updatedAt: null, revision: 1,
   })
   for (const path of [options.bundleTasks, options.bundleItems]) {
     const original = readFileSync(path, 'utf8')
@@ -278,6 +421,11 @@ test('缓存逐项校验任务、跨任务目标编号、地图坐标和物品�
     (_, task) => { task.level = 1.5 },
     (_, task) => { task.goals = null },
     (_, task) => task.maps.push('unsupported'),
+    (_, task) => { task.mapScope = 'general' },
+    (_, task) => { task.mapScope = 'bad' },
+    (_, task) => { task.requirements = [''] },
+    (_, task) => { task.requirements = 'bad' },
+    (_, task) => { task.category = 'bad' },
     (_, task, g) => { g.id = 'x'.repeat(24) },
     (_, task, g) => { g.name = '' },
     (_, task, g) => { g.n = 0 },
@@ -347,6 +495,43 @@ test('缓存要求内置任务数的 95% 和目标、物资、坐标、中文任
   }
 })
 
+test('两种目标译文都丢失时保护上次任务目录，拒绝旧占位缓存并允许立即重试', async (t) => {
+  const { raw, options, clock } = fixture(t)
+  const feed = taskFeed(options)
+  delete raw.tasks_zh.data.goal
+  const saved = await feed.update()
+  assert.equal(saved.tasks[0].goals[0].name, 'Give item')
+  const disk = readFileSync(options.cache)
+  delete raw.tasks_en.data.goal
+  clock.time += 500
+  await assert.rejects(feed.update({ force: true }), /不完整/)
+  assert.deepEqual(feed.current(), saved)
+  assert.deepEqual(readFileSync(options.cache), disk)
+  assert.equal(taskFeed(options).current().tasks[0].goals[0].name, 'Give item')
+  const damaged = JSON.parse(disk)
+  damaged.tasks[0].goals[0].name = '请核对游戏内目标 · giveItem'
+  writeFileSync(options.cache, JSON.stringify(damaged))
+  assert.equal(taskFeed(options).current().source, 'bundle')
+  raw.tasks_zh.data.goal = '完成上交'
+  assert.equal((await feed.update()).tasks[0].goals[0].name, '完成上交')
+  raw.tasks_zh.data.goal = ' '
+  raw.tasks_en.data.goal = 'Hand over'
+  assert.equal((await feed.update({ force: true })).tasks[0].goals[0].name, 'Hand over')
+})
+
+test('目标覆盖率同时保护已下载的新增目标，允许个别新目标缺少译文', async (t) => {
+  const { raw, options } = fixture(t)
+  const feed = taskFeed(options)
+  const goals = raw.tasks.data.tasks[taskId].objectives
+  for (let i = 0; i < 10; i++) {
+    goals.push({ id: String(i).padStart(24, '0'), type: 'visit', description: 'extra' + i })
+    if (i) raw.tasks_zh.data['extra' + i] = '额外目标 ' + i
+  }
+  assert.match((await feed.update()).tasks[0].goals[1].name, /请核对/)
+  for (let i = 1; i < 10; i++) delete raw.tasks_zh.data['extra' + i]
+  await assert.rejects(feed.update({ force: true }), /不完整/)
+})
+
 test('网络、转换、完整性检查或原子写入失败时保留上次缓存，失败后可立即重试', async (t) => {
   const { options, raw, clock } = fixture(t)
   let failure
@@ -400,9 +585,10 @@ test('恢复内置目录使旧下载失效，旧请求完成时不能写盘或�
       return options.request(url, init)
     },
   })
+  const { version } = feed.current()
   const old = feed.update()
   const restored = feed.reset()
-  assert.deepEqual(restored, { ...bundled, source: 'bundle', updatedAt: null, revision: 2 })
+  assert.deepEqual(restored, { ...bundled, version, source: 'bundle', updatedAt: null, revision: 2 })
   gate = newGate
   const next = feed.update()
   assert.notEqual(next, old)
@@ -444,4 +630,76 @@ test('清理缓存失败时 reset 不破坏原缓存或正在进行的更新', a
   const finished = await inFlight
   assert.equal(finished.source, 'cache')
   assert.equal(finished.revision, first.revision + 1)
+})
+
+test('手动预览先校验并列出差异，取消保留缓存，确认只写入已预览的数据', async (t) => {
+  const { raw, options, calls } = fixture(t)
+  const feed = taskFeed(options)
+  const saved = await feed.update()
+  const disk = readFileSync(options.cache)
+  raw.tasks.data.tasks[taskId].objectives[0].count = 3
+  raw.items_zh.data[itemId + ' Name'] = '新绷带'
+  let version
+  const confirm = (preview) => {
+    assert.deepEqual(feed.current(), saved)
+    assert.deepEqual(readFileSync(options.cache), disk)
+    assert.deepEqual(preview.tasks, { added: [], removed: [], changed: ['新任务（目标物资）'] })
+    assert.deepEqual(preview.items.changed, ['新绷带'])
+    assert.match(previewDetail(preview), /新任务（目标物资）/)
+    assert.equal(preview.fromVersion, saved.version)
+    assert.notEqual(preview.toVersion, saved.version)
+    version = preview.toVersion
+    return false
+  }
+  await assert.rejects(feed.update({ confirm }), { code: 'UPDATE_CANCELLED' })
+  assert.deepEqual(feed.current(), saved)
+  assert.deepEqual(readFileSync(options.cache), disk)
+  const next = await feed.update({ confirm(preview) {
+    confirm(preview)
+    raw.tasks.data.tasks[taskId].objectives[0].count = 8
+    return true
+  } })
+  assert.equal(calls.length, 24)
+  assert.equal(next.version, version)
+  assert.equal(next.tasks[0].goals[0].n, 3)
+  assert.equal(taskFeed(options).current().version, version)
+  const diff = catalogPreview(saved, { ...next, tasks: [{ ...next.tasks[0], id: itemId }], items: {} })
+  assert.deepEqual(diff.tasks, { added: ['新任务'], removed: ['新任务'], changed: [] })
+  assert.deepEqual(diff.items.removed, ['绷带'])
+})
+
+test('手动更新加入启动下载时仍须确认，等待确认时重置使旧请求失效', async (t) => {
+  const { options, calls } = fixture(t)
+  const feed = taskFeed(options)
+  const auto = feed.update()
+  assert.equal(feed.update({ confirm: () => false }), auto)
+  await assert.rejects(auto, { code: 'UPDATE_CANCELLED' })
+  assert.equal(calls.length, 8)
+  assert.equal(existsSync(options.cache), false)
+  const opened = Promise.withResolvers()
+  const consent = Promise.withResolvers()
+  const previewing = feed.update({ confirm() {
+    opened.resolve()
+    return consent.promise
+  } })
+  await opened.promise
+  const reset = feed.reset()
+  consent.resolve(true)
+  await assert.rejects(previewing, { code: 'RESET_SUPERSEDED' })
+  assert.deepEqual(feed.current(), reset)
+  assert.equal(existsSync(options.cache), false)
+  assert.equal((await feed.update()).source, 'cache')
+})
+
+test('同一旧版随包目录的格式 1 缓存仍可读取，版本从内容计算', async (t) => {
+  const legacy = buildTaskCatalog(sources(), { mapKeys })
+  delete legacy.tasks[0].requirements
+  delete legacy.tasks[0].mapScope
+  const { options } = fixture(t, legacy)
+  mkdirSync(dirname(options.cache))
+  writeFileSync(options.cache, JSON.stringify({ ...legacy, version: '旧标识', format: 1, asOf: 1, bundleHash: bundleHash(options) }))
+  const current = taskFeed(options).current()
+  assert.equal(current.source, 'cache')
+  assert.match(current.version, /^PvE /)
+  assert.deepEqual(current.tasks, legacy.tasks)
 })

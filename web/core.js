@@ -1,3 +1,6 @@
+import { parseShotDetail } from './shot-coordinates.js'
+
+export { parseShotDetail }
 export const mapKeys = {
   factory4_day: 'factory',
   factory4_night: 'factory',
@@ -40,24 +43,9 @@ export function geometry(k, m) {
     ? { w: d - b, h: a - c, turn: true, point: ([x, z]) => [z - b, x - c], north: baseNorth - 90 }
     : { w: a - c, h: d - b, point: ([x, z]) => [a - x, z - b], north: baseNorth }
 }
-const shotNum = '(-?\\d+(?:[.,]\\d+)?(?:e[+-]?\\d+)?)'
-const shotDetailPattern = new RegExp(
-  `(?:^|_)${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_(?:${shotNum},\\s*${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_|\\s|$|\\.(?:png|jpe?g|webp)$))?|$)`,
-  'i',
-)
-const toNum = (n) => Number(n.replace(',', '.'))
-
-export function parseShotDetail(s) {
-  const m = shotDetailPattern.exec(String(s ?? '').trim())
-  if (!m) return null
-  const [x, y, z] = m.slice(1, 4).map(toNum)
-  if (![x, y, z].every(Number.isFinite)) return null
-  const out = { x, y, z }
-  if (m[4] !== undefined) {
-    const q = m.slice(4, 8).map(toNum)
-    if (q.every(Number.isFinite) && Math.hypot(...q) > 1e-6) out.q = q
-  }
-  return out
+export function withinMap(region, at) {
+  const [x, y] = region.point(at)
+  return x >= 0 && y >= 0 && x <= region.w && y <= region.h
 }
 export function parseShot(s) {
   const d = parseShotDetail(s)
@@ -134,31 +122,28 @@ export function matchFloor(map, floorIds, x, y, z) {
   }
   return nearest ? floorIds.indexOf(nearest.layer) : -1
 }
-export function countPendingLogChanges(state, events) {
-  if (!events || typeof events !== 'object') return 0
-  let count = 0
-  for (const [id, event] of Object.entries(events)) {
-    if (!/^[0-9a-f]{24}$/i.test(id) || !event || typeof event.stamp !== 'string' || event.stamp <= (state.since || ''))
+const gameTaskId = /^[0-9a-f]{24}$/i
+export const canonicalTaskId = (id) => typeof id === 'string' && gameTaskId.test(id) ? id.toLowerCase() : id
+
+function pendingLogEntries(state, events) {
+  const pending = new Map()
+  if (!events || typeof events !== 'object') return pending
+  for (const [rawId, event] of Object.entries(events)) {
+    if (!gameTaskId.test(rawId) || typeof event?.stamp !== 'string' || event.stamp <= (state.since || ''))
       continue
-    if (state.log[id]?.stamp >= event.stamp) continue
-    count++
+    const id = canonicalTaskId(rawId)
+    if (!['active', 'done', 'failed'].includes(event.status) || state.log[id]?.stamp >= event.stamp) continue
+    if (!pending.has(id) || pending.get(id).stamp < event.stamp) pending.set(id, event)
   }
-  return count
+  return pending
+}
+export function countPendingLogChanges(state, events) {
+  return pendingLogEntries(state, events).size
 }
 export function mergeLog(state, events) {
   let changed = false
-  for (const [id, event] of Object.entries(events)) {
-    if (!/^[0-9a-f]{24}$/i.test(id) || event.stamp <= (state.since || '')) continue
-    if (state.log[id]?.stamp >= event.stamp) continue
+  for (const [id, event] of pendingLogEntries(state, events)) {
     state.log[id] = event
-    const entry = state.manual[id]
-    if (entry && (!entry.at || event.stamp > entry.at)) {
-      delete entry.status
-      if (event.status === 'active') {
-        entry.ticks = {}
-        delete entry.held
-      }
-    }
     changed = true
   }
   return changed
@@ -170,7 +155,19 @@ export function setProgress(entry, goal, amount) {
   entry.ticks ??= {}
   entry.ticks[goal.id] = quantity(amount, goal.n)
 }
-export const statusOf = (state, id) => state.manual[id]?.status || state.log[id]?.status || 'idle'
+export const statusOf = (state, id) =>
+  state.manual[id]?.status || (!id.startsWith('manual-') && state.log[id]?.status) || 'idle'
+export function goalProgress(state, id, goal) {
+  const ticks = state.manual[id]?.ticks
+  if (ticks && Object.hasOwn(ticks, goal.id)) return quantity(ticks[goal.id], goal.n)
+  return statusOf(state, id) === 'done' ? goal.n : 0
+}
+export function resumeLog(state, id) {
+  const entry = state.manual[id]
+  if (!entry) return
+  delete entry.status
+  delete entry.at
+}
 export function localStamp(t = new Date()) {
   return new Date(t - t.getTimezoneOffset() * 60000).toISOString().slice(0, -1).replace('T', ' ')
 }

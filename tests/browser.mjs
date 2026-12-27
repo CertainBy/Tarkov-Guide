@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { locations } from '../web/landmarks.js'
 import maps from '../web/maps.json' with { type: 'json' }
@@ -206,6 +207,10 @@ try {
   await p.fill('#customgoals', '获取钥匙\n到地下室')
   await click('create')
   await click('tick:0')
+  await click('backlist')
+  await click('category:custom')
+  assert.equal(await p.locator('#taskrows .row').count(), 1)
+  assert.match(await p.locator('#taskrows').innerText(), /学习地图/)
   await click('close')
 
   // Desktop features: always-on-top pin toggle, settings data dir, manual update check, native backup export/import
@@ -318,8 +323,9 @@ try {
   const reloadGuardOk = await p.evaluate(async () => {
     const reloaded = await window.tarkovGuide.reloadState()
     const staleWrite = await window.tarkovGuide.saveState({ stale: true })
+    const staleReset = await window.tarkovGuide.saveStateNow({ stale: true })
     const reboost = await window.tarkovGuide.bootstrap()
-    return { reloadedOk: reloaded?.ok, staleBlocked: staleWrite?.ok === false, hasState: Boolean(reboost?.state) }
+    return { reloadedOk: reloaded?.ok, staleBlocked: !staleWrite.ok && !staleReset.ok, hasState: Boolean(reboost?.state) }
   })
   assert.deepEqual(reloadGuardOk, { reloadedOk: true, staleBlocked: true, hasState: true })
 
@@ -357,7 +363,11 @@ try {
   await p.locator('#toast').filter({ hasText: '已导出备份' }).waitFor()
   const backup = JSON.parse(readFileSync(exportFile, 'utf8'))
   assert.equal(backup.format, 1)
+  await guide.setImportPayload({ path: exportFile })
+  const reread = await p.evaluate(() => window.tarkovGuide.importBackup())
+  assert.deepEqual(reread, { ok: true, cancelled: false, state: backup.state })
   backup.state.learned = ['ground-zero:1']
+  backup.state.layers = { exits: false }
   backup.state.hideout = { levels: { legacy: 1 }, targets: {}, held: {} }
   backup.state.manual['657315ddab5a49b71f098853'].held = { legacyGoal: 2 }
   await guide.setImportPayload({ cancelled: false, text: JSON.stringify(backup) })
@@ -375,6 +385,7 @@ try {
   await p.evaluate(() => window.tarkovGuide.flushState())
   const diskState = JSON.parse(readFileSync(guide.stateFile, 'utf8'))
   assert.equal(diskState.custom[0].name, '学习地图')
+  assert.deepEqual(diskState.layers, { labels: true, exits: false, danger: true, tasks: true, switches: false })
   assert.equal('hideout' in diskState, false)
   assert.equal('learned' in diskState, false)
   assert.equal('held' in diskState.manual['657315ddab5a49b71f098853'], false)
@@ -390,7 +401,7 @@ try {
     logsFound: true,
     shotsFound: true,
     mode: 'pve',
-    raid: { key: 'Woods', stamp: new Date().toISOString() },
+    raid: { key: 'Woods', stamp: new Date(Date.now() - 15000).toISOString() },
     shotConfig: { custom: 'D:\\Documents\\CustomShots\\Screenshots', temporary: false, canPick: true },
     shotFolders: [
       { path: 'D:\\Documents\\CustomShots\\Screenshots', state: 'plain' },
@@ -456,4 +467,21 @@ try {
   assert.deepEqual(errors, [])
 } finally {
   await guide.close()
+}
+
+// A syntactically valid but unusable archive must still get a working recovery UI.
+const invalidData = mkdtempSync(join(tmpdir(), 'pve-archive-'))
+const original = Buffer.from('  {"custom":null,"hideout":{"legacy":true}} \r\n')
+let recovered
+try {
+  writeFileSync(join(invalidData, 'state.json'), original)
+  recovered = await launchDesktopGuide({ dataDir: invalidData })
+  assert.match(await recovered.confirmPrompt(), /本地存档已保护隔离/)
+  const copy = readdirSync(invalidData).find((name) => name.startsWith('state.json.corrupt-'))
+  assert.deepEqual(readFileSync(join(invalidData, copy)), original)
+  await recovered.page.locator('#settings').click()
+  await recovered.page.locator('#desktopPrefsBox').waitFor({ timeout: 4000 })
+} finally {
+  await recovered?.close()
+  rmSync(invalidData, { recursive: true, force: true })
 }

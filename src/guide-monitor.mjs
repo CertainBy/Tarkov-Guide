@@ -1,9 +1,13 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { session, keyOf } from './monitor-paths.mjs'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { mapKey } from '../web/core.js'
+import { createShotIndex } from './shot-index.mjs'
+export { scanScreenshots, screenshot } from './shot-index.mjs'
+import { activeRaid } from '../web/raid.js'
 
 const run = promisify(execFile)
 
@@ -17,7 +21,7 @@ function isReadableDir(path) {
 
 function hasSessionLogs(dir) {
   try {
-    return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory() && /^log_/i.test(entry.name))
+    return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isDirectory() && session.test(entry.name))
   } catch {
     return false
   }
@@ -86,7 +90,7 @@ export function resolveLogCandidates({
   const seen = new Set()
   const push = (dir) => {
     const normalized = resolve(dir)
-    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+    const key = keyOf(normalized)
     if (seen.has(key)) return
     seen.add(key)
     candidates.push(normalized)
@@ -129,7 +133,7 @@ function readSteamLibraries(steamPath) {
   const seen = new Set()
   const addLib = (dir) => {
     const normalized = resolve(dir)
-    const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+    const key = keyOf(normalized)
     if (seen.has(key)) return
     seen.add(key)
     libraries.push(normalized)
@@ -192,16 +196,33 @@ export async function detectGameFoldersAsync() {
   }
 }
 
-function files(folder, pattern) {
+function sessionFolders(folder) {
   try {
     return readdirSync(folder, { withFileTypes: true })
-      .filter((f) => !f.isSymbolicLink() && pattern.test(f.name))
-      .map((f) => join(folder, f.name))
+      .filter((entry) => entry.isDirectory() && session.test(entry.name))
+      .map((entry) => join(folder, entry.name))
       .sort()
   } catch {
     return []
   }
 }
+
+function readSession(folder, previous) {
+  const app = [], notifications = []
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    if (/ application(?:_\d+)?\.log$/i.test(entry.name)) app.push(join(folder, entry.name))
+    else if (/ (?:push-)?notifications(?:_\d+)?\.log$/i.test(entry.name)) notifications.push(join(folder, entry.name))
+  }
+  const sig = app.sort().concat(notifications.sort()).map((path) => {
+    const { size, mtimeMs, ctimeMs, ino } = statSync(path)
+    return [path, size, mtimeMs, ctimeMs, ino].join('\0')
+  }).join('\0')
+  if (previous?.sig === sig) return previous
+  const read = (paths) => paths.map((path) => readFileSync(path, 'utf8')).join('\n')
+  return { sig, parsed: parseSession(read(app), read(notifications)) }
+}
+
 const sceneLocations = {
   rezerv_base: 'RezervBase',
   city: 'TarkovStreets',
@@ -247,76 +268,17 @@ export function parseSession(app, notifications) {
     try {
       const { message } = JSON.parse(m[2])
       const status = { 10: 'active', 11: 'failed', 12: 'done' }[message.type]
-      const id = /^([a-f0-9]{24})(?:\s|$)/i.exec(message.templateId)?.[1]
+      const id = /^([a-f0-9]{24})(?:\s|$)/i.exec(message.templateId)?.[1]?.toLowerCase()
       if (id && status) events.push({ id, status, stamp: m[1] })
     } catch {}
   }
   return { events, locations, pve: modes.some((m) => m[1] === 'pve'), lastMode: modes.at(-1) }
 }
-const shotNum = '(-?\\d+(?:[.,]\\d+)?(?:e[+-]?\\d+)?)'
-const shotPattern = new RegExp(
-  `\\d{4}[-.]\\d\\d[-.]\\d\\d(?:\\[\\d\\d-\\d\\d(?:-\\d\\d)?\\]|_\\d\\d-\\d\\d-\\d\\d)_${shotNum},\\s*${shotNum},\\s*${shotNum}_(?:${shotNum},\\s*${shotNum},\\s*${shotNum},\\s*${shotNum}(?:_|\\s|$|\\.(?:png|jpe?g|webp)$))?`,
-  'i',
-)
-const toNum = (n) => Number(n.replace(',', '.'))
 
-export function screenshot(name) {
-  const match = shotPattern.exec(name)
-  if (!match) return null
-  const [x, y, z] = match.slice(1, 4).map(toNum)
-  if (![x, y, z].every(Number.isFinite)) return null
-  const result = { x, y, z }
-  if (match[4] !== undefined) {
-    const q = match.slice(4, 8).map(toNum)
-    if (q.every(Number.isFinite) && Math.hypot(...q) > 1e-6) result.q = q
-  }
-  return result
-}
-export function scanScreenshots(paths, minTime = -Infinity, maxTime = Infinity) {
-  const recent = []
-  const shotFolders = paths.map((path) => {
-    let state = 'empty'
-    function visit(dir) {
-      let entries
-      try {
-        entries = readdirSync(dir, { withFileTypes: true })
-      } catch (err) {
-        if (dir === path) state = err.code === 'ENOENT' ? 'missing' : 'unreadable'
-        return
-      }
-      for (const entry of entries) {
-        // Some screenshot tools group screenshots by month (YYYY-MM). Do not descend into unrelated folders or links.
-        if (dir === path && entry.isDirectory() && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(entry.name)) {
-          visit(join(dir, entry.name))
-          continue
-        }
-        if (!entry.isFile() || !/\.(png|jpe?g|webp)$/i.test(entry.name)) continue
-        if (state === 'empty') state = 'plain'
-        const coords = screenshot(entry.name)
-        if (!coords) continue
-        // No image bytes or individual filenames are sent to the renderer.
-        try {
-          const time = statSync(join(dir, entry.name)).mtimeMs
-          state = 'coordinates'
-          if (time < minTime || time > maxTime) continue
-          // Maintain only the newest 10 shots within the active raid window without sorting all history.
-          if (recent.length < 10 || time > recent[0].time) {
-            let pos = recent.length
-            while (pos > 0 && recent[pos - 1].time > time) pos--
-            recent.splice(pos, 0, { ...coords, time })
-            if (recent.length > 10) recent.shift()
-          }
-        } catch {}
-      }
-    }
-    visit(path)
-    return { path, state }
-  })
-  return { shot: recent.at(-1) || null, shots: recent, shotFolders }
-}
 export function monitor({ logs, logDirectories, shots, directories }) {
-  const cache = new Map()
-  return () => {
+  let cache = new Map()
+  const scanShots = createShotIndex()
+  return (changes) => {
     const selectedLogs = logDirectories?.current()
     const activeLogs = selectedLogs?.logs || logs
     const tasks = {},
@@ -324,22 +286,14 @@ export function monitor({ logs, logDirectories, shots, directories }) {
     let count = 0,
       unreadable = 0,
       mode
-    for (const folder of files(activeLogs, /^log_/i)) {
-      const app = files(folder, / application(?:_\d+)?\.log$/i)
-      const notes = files(folder, / (?:push-)?notifications(?:_\d+)?\.log$/i)
+    // Even an equal-size replacement with preserved mtime can change the selected raid.
+    const changedLogs = new Set(changes?.kind === 'logs' ? changes.paths?.map((path) => keyOf(dirname(path))) : [])
+    const current = new Map()
+    for (const folder of sessionFolders(activeLogs)) {
       try {
-        const sig = app
-          .concat(notes)
-          .map((path) => {
-            const s = statSync(path)
-            return path + s.size + '-' + s.mtimeMs
-          })
-          .join()
-        if (cache.get(folder)?.sig !== sig) {
-          const read = (paths) => paths.map((f) => readFileSync(f, 'utf8')).join('\n')
-          cache.set(folder, { sig, parsed: parseSession(read(app), read(notes)) })
-        }
-        const data = cache.get(folder).parsed
+        const entry = readSession(folder, changedLogs.has(keyOf(folder)) ? null : cache.get(folder))
+        current.set(folder, entry)
+        const data = entry.parsed
         if (data.lastMode && (!mode || mode[0] < data.lastMode[0])) mode = data.lastMode
         if (!data.pve) continue
         count++
@@ -351,14 +305,17 @@ export function monitor({ logs, logDirectories, shots, directories }) {
         unreadable++
       }
     }
+    cache = current
     const latest = raids.sort((a, b) => a.stamp.localeCompare(b.stamp)).at(-1)
     const raid = mode?.[1] === 'pve' && latest?.stamp >= mode[0] ? latest : undefined
     const selected = directories?.current()
-    const now = Date.now()
-    const activeRaid = mode?.[1] === 'pve' && raid
-    const minTime = activeRaid ? Math.max(Date.parse(raid.stamp.replace(' ', 'T')), now - 3600000) : Infinity
-    const maxTime = activeRaid ? now + 60000 : -Infinity
-    const { shot, shots: raidShots, shotFolders } = scanScreenshots(selected?.shots || shots || [], minTime, maxTime)
+    const active = activeRaid({ mode: mode?.[1], raid })
+    const minTime = active?.start ?? Infinity
+    const maxTime = active?.end ?? -Infinity
+    const changed = changes?.paths ? (changes.kind === 'shots' ? changes.paths : []) : null
+    const { shot, shots: raidShots, shotFolders } = scanShots(
+      selected?.shots || shots || [], minTime, maxTime, changed, active?.map,
+    )
     return {
       tasks,
       count,

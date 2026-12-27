@@ -6,9 +6,103 @@ const states = {
   coordinates: '有坐标文件',
 }
 
-export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide }) {
+function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancelled, applied }) {
+  const field = (suffix) => $(prefix + suffix)
+  const command = prefix.toLowerCase()
   let busy = false
   let config
+
+  function controls() {
+    const box = field('Controls')
+    if (!box) return
+    box.hidden = !config
+    if (!config) return
+    const button = (name) => box.querySelector('[data-act="' + command + ':' + name + '"]')
+    button('pick').hidden = !config.canPick
+    button('reset').hidden = !config.custom
+    button('edit').textContent = field('Editor').hidden ? '输入路径' : '收起输入'
+    for (const el of box.querySelectorAll('button,input')) el.disabled = busy
+    field('Note').textContent = config.temporary ? '使用 ' + env + ' 启动，修改仅在本次运行生效。' : ''
+    // A settings refresh may recreate an open editor. Wire the new input once.
+    const input = field('Path')
+    if (!input.onkeydown) {
+      input.onkeydown = (event) => {
+        if (event.key === 'Enter' && !event.isComposing) void action('save')
+      }
+      input.oninput = () => { field('Hint').textContent = '' }
+    }
+  }
+
+  function update(next, offlineHint) {
+    config = next
+    const hint = field('Hint')
+    if (!hint) return
+    if (!config) {
+      hint.textContent = offlineHint
+      hint.dataset.offline = 'true'
+    } else if (hint.dataset.offline) {
+      delete hint.dataset.offline
+      hint.textContent = ''
+    }
+    controls()
+  }
+
+  function edit(show) {
+    const editor = field('Editor')
+    if (!editor) return
+    editor.hidden = !show
+    controls()
+    if (!show) return
+    const input = field('Path')
+    input.value = config?.custom || ''
+    input.focus()
+    input.select()
+  }
+
+  async function action(name) {
+    if (!config || busy) return
+    const hint = field('Hint')
+    hint.className = 'muted'
+    hint.textContent = ''
+    if (name === 'edit') return edit(field('Editor').hidden)
+    const payload = { action: name }
+    if (name === 'save') payload.path = field('Path').value
+    busy = true
+    controls()
+    hint.textContent = name === 'pick' ? pickHint : updating
+    try {
+      const data = await change(payload)
+      if (!data?.ok) throw new Error(data?.error || '目录更新失败。')
+      if (!data.cancelled) await sync()
+      if (hint !== field('Hint')) return
+      if (data.cancelled) {
+        hint.textContent = cancelled
+      } else {
+        edit(false)
+        hint.className = 'green'
+        hint.textContent = applied(name, data)
+      }
+    } catch (error) {
+      if (hint !== field('Hint')) return
+      hint.textContent = error?.message || '目录更新失败。'
+      hint.className = 'red'
+      if (name === 'pick') edit(true)
+    } finally {
+      busy = false
+      controls()
+    }
+  }
+
+  return { action, update }
+}
+
+export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide }) {
+  const editor = folderEditor({
+    $, prefix: 'folder', sync, change: bridge.changeScreenshotFolder, env: 'EFT_SHOTS',
+    pickHint: '请在 Windows 窗口中选择截图文件夹。', updating: '正在更新目录…',
+    cancelled: '已取消，原目录保持不变。',
+    applied: (name) => name === 'reset' ? '已恢复默认目录。' : '已应用新目录。',
+  })
   const html =
     '<div id="folderControls"><div class="folder-actions">' +
     btn('folder:pick', icon('folder-open', 17) + '选择文件夹', 'secondary') +
@@ -19,22 +113,8 @@ export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkov
     btn('folder:save', '保存', 'primary') +
     '</div><small id="folderNote"></small></div><p id="folderHint" role="status"></p>'
 
-  function controls() {
-    const box = $('folderControls')
-    if (!box) return
-    box.hidden = !config
-    if (!config) return
-    box.querySelector('[data-act="folder:pick"]').hidden = !config.canPick
-    box.querySelector('[data-act="folder:reset"]').hidden = !config.custom
-    box.querySelector('[data-act="folder:edit"]').textContent = $('folderEditor').hidden
-      ? '输入路径'
-      : '收起输入'
-    for (const field of box.querySelectorAll('button,input')) field.disabled = busy
-    $('folderNote').textContent = config.temporary ? '使用 EFT_SHOTS 启动，修改仅在本次运行生效。' : ''
-  }
-
   function update(result) {
-    config = result?.shotConfig
+    const config = result?.shotConfig
     $('shotFolders').innerHTML = (result?.shotFolders || [])
       .map(({ path, state }) => {
         const selected = config?.custom === path
@@ -51,71 +131,23 @@ export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkov
         )
       })
       .join('')
-    const hint = $('folderHint')
-    if (!config) {
-      hint.textContent = result ? '暂时无法获取截图目录配置。' : '正在读取本机目录状态…'
-      hint.dataset.offline = 'true'
-    } else if (hint.dataset.offline) {
-      delete hint.dataset.offline
-      hint.textContent = ''
-    }
-    controls()
+    editor.update(config, result ? '暂时无法获取截图目录配置。' : '正在读取本机目录状态…')
   }
 
-  function edit(show) {
-    $('folderEditor').hidden = !show
-    controls()
-    if (!show) return
-    const input = $('folderPath')
-    input.value = config?.custom || ''
-    input.onkeydown = (event) => {
-      if (event.key === 'Enter' && !event.isComposing) action('save')
-    }
-    input.oninput = () => ($('folderHint').textContent = '')
-    input.focus()
-    input.select()
-  }
-
-  async function action(name) {
-    if (!config || busy) return
-    const hint = $('folderHint')
-    hint.className = 'muted'
-    hint.textContent = ''
-    if (name === 'edit') return edit($('folderEditor').hidden)
-    const payload = { action: name }
-    if (name === 'save') payload.path = $('folderPath').value
-    busy = true
-    controls()
-    hint.textContent = name === 'pick' ? '请在 Windows 窗口中选择截图文件夹。' : '正在更新目录…'
-    try {
-      const data = await bridge.changeScreenshotFolder(payload)
-      if (!data?.ok) throw new Error(data?.error || '目录更新失败。')
-      if (!data.cancelled) await sync()
-      if (hint !== $('folderHint')) return
-      if (data.cancelled) {
-        hint.textContent = '已取消，原目录保持不变。'
-      } else {
-        edit(false)
-        hint.className = 'green'
-        hint.textContent = name === 'reset' ? '已恢复默认目录。' : '已应用新目录。'
-      }
-    } catch (error) {
-      if (hint !== $('folderHint')) return
-      hint.textContent = error?.message || '目录更新失败。'
-      hint.className = 'red'
-      if (name === 'pick') edit(true)
-    } finally {
-      busy = false
-      controls()
-    }
-  }
-
-  return { html, update, action }
+  return { html, update, action: editor.action }
 }
 
 export function logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridge = window.tarkovGuide }) {
-  let busy = false
-  let config
+  const editor = folderEditor({
+    $, prefix: 'logFolder', sync, change: bridge.changeLogFolder, env: 'EFT_LOGS',
+    pickHint: '请在 Windows 窗口中选择游戏安装目录或 Logs 文件夹。', updating: '正在更新日志目录…',
+    cancelled: '已取消，原日志目录保持不变。',
+    applied(name, data) {
+      if (name === 'reset') return '已恢复自动检测日志目录。'
+      if (data.pendingCreation) return '已识别游戏目录，将在启动游戏生成 Logs 后自动连接。'
+      return data.autoResolved ? '已自动定位到 Logs 子目录并应用。' : '已应用新日志目录。'
+    },
+  })
   const html =
     '<div class="shot-info"><div class="shot-title">' +
     icon('database') +
@@ -129,25 +161,11 @@ export function logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridg
     btn('logfolder:save', '保存', 'primary') +
     '</div><small id="logFolderNote"></small></div><p id="logFolderHint" role="status"></p>'
 
-  function controls() {
-    const box = $('logFolderControls')
-    if (!box) return
-    box.hidden = !config
-    if (!config) return
-    box.querySelector('[data-act="logfolder:pick"]').hidden = !config.canPick
-    box.querySelector('[data-act="logfolder:reset"]').hidden = !config.custom
-    box.querySelector('[data-act="logfolder:edit"]').textContent = $('logFolderEditor').hidden
-      ? '输入路径'
-      : '收起输入'
-    for (const field of box.querySelectorAll('button,input')) field.disabled = busy
-    $('logFolderNote').textContent = config.temporary ? '使用 EFT_LOGS 启动，修改仅在本次运行生效。' : ''
-  }
-
   function update(result) {
     const statusEl = $('logStatus')
     const rowEl = $('logFolderRow')
     if (!statusEl || !rowEl) return
-    config = result?.logConfig
+    const config = result?.logConfig
     const last = result?.raid
     const summary = result
       ? (result.logsFound
@@ -176,77 +194,8 @@ export function logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridg
     } else {
       rowEl.innerHTML = ''
     }
-    const hint = $('logFolderHint')
-    if (hint) {
-      if (!config) {
-        hint.textContent = result ? '' : '正在读取本机日志配置…'
-        hint.dataset.offline = 'true'
-      } else if (hint.dataset.offline) {
-        delete hint.dataset.offline
-        hint.textContent = ''
-      }
-    }
-    controls()
+    editor.update(config, result ? '' : '正在读取本机日志配置…')
   }
 
-  function edit(show) {
-    const editor = $('logFolderEditor')
-    if (!editor) return
-    editor.hidden = !show
-    controls()
-    if (!show) return
-    const input = $('logFolderPath')
-    input.value = config?.custom || ''
-    input.onkeydown = (event) => {
-      if (event.key === 'Enter' && !event.isComposing) action('save')
-    }
-    input.oninput = () => {
-      if ($('logFolderHint')) $('logFolderHint').textContent = ''
-    }
-    input.focus()
-    input.select()
-  }
-
-  async function action(name) {
-    if (!config || busy) return
-    const hint = $('logFolderHint')
-    hint.className = 'muted'
-    hint.textContent = ''
-    if (name === 'edit') return edit($('logFolderEditor').hidden)
-    const payload = { action: name }
-    if (name === 'save') payload.path = $('logFolderPath').value
-    busy = true
-    controls()
-    hint.textContent = name === 'pick' ? '请在 Windows 窗口中选择游戏安装目录或 Logs 文件夹。' : '正在更新日志目录…'
-    try {
-      const data = await bridge.changeLogFolder(payload)
-      if (!data?.ok) throw new Error(data?.error || '日志目录更新失败。')
-      if (!data.cancelled) await sync({ forceTasks: true })
-      if (hint !== $('logFolderHint')) return
-      if (data.cancelled) {
-        hint.textContent = '已取消，原日志目录保持不变。'
-      } else {
-        edit(false)
-        hint.className = 'green'
-        hint.textContent =
-          name === 'reset'
-            ? '已恢复自动检测日志目录。'
-            : data.pendingCreation
-              ? '已识别游戏目录，将在启动游戏生成 Logs 后自动连接。'
-              : data.autoResolved
-                ? '已自动定位到 Logs 子目录并应用。'
-                : '已应用新日志目录。'
-      }
-    } catch (error) {
-      if (hint !== $('logFolderHint')) return
-      hint.textContent = error?.message || '日志目录更新失败。'
-      hint.className = 'red'
-      if (name === 'pick') edit(true)
-    } finally {
-      busy = false
-      controls()
-    }
-  }
-
-  return { html, update, action }
+  return { html, update, action: editor.action }
 }
