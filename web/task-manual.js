@@ -9,6 +9,7 @@ const categories = {
 
 export function createTaskManual({
   ui: { $, btn, icon, esc, tool, modal, dlg }, maps, gallery, taskProgress, getSyncModel, taskCatalogSummaryText,
+  walkthroughOf = () => null,
   book: { status, statusNames, allTasks, task, manual, pinned, checked, count },
   getModel, save, refresh, appConfirm, showGoal,
 }) {
@@ -20,6 +21,7 @@ export function createTaskManual({
   let returnTo = ''
   let detailNeedsRefresh = false
   const expandedDoneGoals = new Set()
+  const expandedWalkthroughs = new Set()
 
   dlg.addEventListener('close', () => {
     detailNeedsRefresh = false
@@ -272,6 +274,44 @@ export function createTaskManual({
     }).join('')
     return rows ? '<h3>所需钥匙</h3>' + rows : ''
   }
+  function renderWalkthrough(t) {
+    const wt = walkthroughOf(t.id)
+    if (!wt) return ''
+    const equipHtml = wt.equipment.length
+      ? '<div class="walkthrough-block walkthrough-equipment"><div class="walkthrough-label">必带装备与道具</div><div class="walkthrough-chips">' +
+        wt.equipment.map((item) => '<span>' + esc(item) + '</span>').join('') +
+        '</div></div>'
+      : ''
+    const collapsible = wt.steps.length > 4
+    const isOpen = !collapsible || expandedWalkthroughs.has(t.id)
+    const shownSteps = isOpen ? wt.steps : wt.steps.slice(0, 3)
+    const stepsHtml = wt.steps.length
+      ? '<ol class="walkthrough-steps">' +
+        shownSteps.map((s) => '<li>' + esc(s) + '</li>').join('') +
+        '</ol>' +
+        (collapsible
+          ? '<button type="button" class="walkthrough-toggle" data-act="toggle-walkthrough" data-task-id="' +
+            esc(t.id) +
+            '">' +
+            (isOpen ? '收起攻略' : '展开完整攻略（共 ' + wt.steps.length + ' 步）') +
+            '</button>'
+          : '')
+      : ''
+    const warningsHtml = wt.warnings.length
+      ? '<div class="walkthrough-block walkthrough-warnings"><div class="walkthrough-label">避坑与注意事项</div><ul>' +
+        wt.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') +
+        '</ul></div>'
+      : ''
+    return (
+      '<section class="task-walkthrough" data-task-id="' +
+      esc(t.id) +
+      '"><h3>任务攻略</h3>' +
+      equipHtml +
+      stepsHtml +
+      warningsHtml +
+      '</section>'
+    )
+  }
   function detail(id, keep = false) {
     const { state, byId } = getModel()
     const t = task(id)
@@ -301,6 +341,7 @@ export function createTaskManual({
         statusSource(t, st, state) +
         taskInfo(t, state.manual[id]) +
         neededKeys(t) +
+        renderWalkthrough(t) +
         '<h3>任务目标　' +
         count(t) +
         ' / ' +
@@ -467,6 +508,14 @@ export function createTaskManual({
   function action(cmd, id, arg, triggerEl) {
     const { state, key } = getModel()
     switch (cmd) {
+      case 'toggle-walkthrough': {
+        const tid = triggerEl?.dataset?.taskId
+        if (!tid) break
+        if (expandedWalkthroughs.has(tid)) expandedWalkthroughs.delete(tid)
+        else expandedWalkthroughs.add(tid)
+        detail(expanded, true)
+        break
+      }
       case 'toggle-goal-guides': {
         const entry = triggerEl?.dataset
         const goal = entry?.taskId + ':' + entry?.goalId

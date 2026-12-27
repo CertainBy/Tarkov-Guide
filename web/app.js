@@ -10,6 +10,7 @@ import { locations } from './landmarks.js'
 import { recentRaid, shotPlacement } from './raid.js'
 import { createMapSession } from './map-session.js'
 import { createGuideGallery } from './guide-gallery.js'
+import { getTaskWalkthrough, normalizeTaskWalkthroughs } from './task-walkthroughs.js'
 import { referenceView } from './reference-view.js'
 import { folderControls, logFolderControls } from './folder-controls.js'
 import {
@@ -211,6 +212,16 @@ const gallery = createGuideGallery({ $, esc, icon, btn, task, lightbox, isOnline
 void gallery.load().then((loaded) => {
   if (loaded && initialized) refreshTaskGuideViews()
 })
+let taskWalkthroughs = normalizeTaskWalkthroughs()
+const walkthroughOf = (taskId) => getTaskWalkthrough(taskWalkthroughs, taskId)
+void fetch('task-walkthroughs.json')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((raw) => {
+    if (!raw) return
+    taskWalkthroughs = normalizeTaskWalkthroughs(raw)
+    if (taskWalkthroughs.byTaskId.size && initialized) refreshTaskGuideViews()
+  })
+  .catch(() => {})
 const mapCanvas = createMapCanvas({
   container: grid,
   terrainCanvas: $('terrain'),
@@ -319,7 +330,7 @@ const settingsView = createSettingsView({
 const { settings, stopHotkeyCapture, updateSettingsSyncSection, updateSettingsPriceSection } = settingsView
 
 const taskManual = createTaskManual({
-  ui, maps, gallery, taskProgress, getSyncModel, taskCatalogSummaryText,
+  ui, maps, gallery, taskProgress, getSyncModel, taskCatalogSummaryText, walkthroughOf,
   book: { status, statusNames, allTasks, task, manual, pinned, checked, count },
   getModel: () => ({ state, byId, items, key }),
   save, refresh, appConfirm, showGoal,
@@ -731,6 +742,8 @@ function showBubble(o) {
   const box = $('bubble')
   bubbleQuest = o.quest ? o : null
   const entry = o.quest && gallery.matchGuide(o.quest)?.entry
+  const tip = o.quest ? walkthroughOf(o.quest.taskId)?.tip : ''
+  const tipHtml = tip ? '<p class="bubble-walkthrough-tip">' + icon('compass', 13) + '<span>' + esc(tip) + '</span></p>' : ''
   const subtitle = (entry && [entry.title, entry.floorHint].filter(Boolean).join(' · ')) || o.sub
   box.classList.toggle('has-guide', Boolean(entry))
   box.hidden = false
@@ -746,7 +759,7 @@ function showBubble(o) {
     '<p>' +
     esc(o.info) +
     '</p>' +
-    (entry ? gallery.bubblePreview(entry, task(o.quest.taskId)?.wikiLink) + '<div class="bubble-actions">' : '') +
+    (entry ? gallery.bubblePreview(entry, task(o.quest.taskId)?.wikiLink) + tipHtml + '<div class="bubble-actions">' : tipHtml) +
     (call ? btn(o.action, call + ' ' + icon('arrow-right', 14), 'textlink') : '') +
     (entry ? btn('open-guide', icon('expand', 14) + '全屏实景图', 'textlink') + '</div>' : '')
   positionBubble(o.at)

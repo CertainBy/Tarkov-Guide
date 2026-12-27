@@ -2293,3 +2293,112 @@ dialog.tasks #inside > :not(#taskrows) {
     margin-top: 10px;
   }
 }
+
+.task-walkthrough {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #354746;
+  border-radius: 8px;
+  background: rgba(18, 28, 28, 0.78);
+}
+.task-walkthrough > h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: #e3eee9;
+}
+.walkthrough-block {
+  margin-top: 8px;
+}
+.walkthrough-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9cb8b1;
+  margin-bottom: 5px;
+}
+.walkthrough-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.walkthrough-chips span {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid #3e5250;
+  background: #172322;
+  color: #d6e6df;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.walkthrough-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #dce6e2;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.walkthrough-steps li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.walkthrough-toggle {
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid #3a4948;
+  border-radius: 5px;
+  background: #172120;
+  color: #b9d1c5;
+  font-size: 12px;
+  cursor: pointer;
+}
+.walkthrough-toggle:hover {
+  border-color: #5b7874;
+  color: #e4f1eb;
+}
+.walkthrough-warnings {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--gold);
+  background: rgba(202, 168, 92, 0.08);
+}
+.walkthrough-warnings .walkthrough-label {
+  color: var(--gold);
+}
+.walkthrough-warnings ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #eadbb2;
+}
+.walkthrough-warnings li {
+  margin-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+#bubble .bubble-walkthrough-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 6px 0;
+  padding: 5px 8px;
+  border-left: 2px solid var(--gold);
+  border-radius: 0 4px 4px 0;
+  background: rgba(202, 168, 92, 0.09);
+  color: #e9d9aa;
+  font-size: 12px;
+  line-height: 1.4;
+}
+#bubble .bubble-walkthrough-tip svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gold);
+}
+#bubble .bubble-walkthrough-tip span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
