@@ -32,9 +32,14 @@ export function createShotIndex() {
     ordered.splice(ordered.indexOf(old), 1)
   }
 
-  function add(file, parsed, time) {
+  function add(path, parsed, stat) {
+    const time = stat.mtimeMs
     if (time <= start) return
-    const item = { file, time, from: parsed.from, coords: parsed.coords }
+    const file = keyOf(path)
+    const item = {
+      file, path, time, from: parsed.from, coords: parsed.coords,
+      ino: stat.ino, birth: stat.birthtimeMs, change: stat.ctimeMs, size: stat.size,
+    }
     candidates.set(file, item)
     if (!ordered) return
     let i = ordered.length
@@ -68,7 +73,7 @@ export function createShotIndex() {
       if (parsed.until <= start || candidates.has(file)) continue
       try {
         const stat = lstatSync(path)
-        if (stat.isFile()) add(file, parsed, stat.mtimeMs)
+        if (stat.isFile()) add(path, parsed, stat)
       } catch {}
     }
   }
@@ -94,11 +99,11 @@ export function createShotIndex() {
       if (parsed) root.coordinates.add(file)
       else root.coordinates.delete(file)
     }
-    if (parsed && parsed.until > start) add(file, parsed, stat.mtimeMs)
+    if (parsed && parsed.until > start) add(path, parsed, stat)
     return true
   }
 
-  return (paths, minTime, maxTime, changed = null, map) => {
+  return (paths, minTime, maxTime, changed = null, map, cleanupSince) => {
     const nextRoots = paths.join('\0')
     if (roots !== nextRoots || minTime !== start || !changed || !changed.every(update)) {
       folders.clear()
@@ -116,7 +121,11 @@ export function createShotIndex() {
     const shotFolders = locations.map(({ path, images, coordinates, error }) => ({
       path, state: error || (coordinates.size ? 'coordinates' : images.size ? 'plain' : 'empty'),
     }))
-    return { ...recentShots(shotsThrough(ordered, maxTime), map), shotFolders }
+    const result = { ...recentShots(shotsThrough(ordered, maxTime), map), shotFolders }
+    // The visible trail drops duplicates and older points. Reuse the full index
+    // for the private, main-process-only list after a confirmed raid end.
+    if (cleanupSince) result.cleanupFiles = ordered.filter((item) => item.birth > cleanupSince).map(item => ({ ...item }))
+    return result
   }
 }
 

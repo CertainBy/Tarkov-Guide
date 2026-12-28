@@ -2,7 +2,7 @@ import { overlayStatus } from './overlay-data.mjs'
 
 // The scanner may finish after a newer request or a directory change. Only a
 // current result may advance either window, including a late overlay bootstrap.
-export function createStatusStream({ scan, sendMain, sendOverlay }) {
+export function createStatusStream({ scan, sendMain, sendOverlay, cleanup }) {
   let seq = 0, generation = 0
   let current = null, pending = null, timer
   let closed = false
@@ -16,6 +16,9 @@ export function createStatusStream({ scan, sendMain, sendOverlay }) {
       if (source !== generation || closed) return null
       if (id !== seq) return pending ?? current
       if (!data) return null
+      const { cleanupFiles } = data
+      delete data.cleanupFiles
+      cleanup?.observe(data, cleanupFiles)
       current = { seq: id, data, reason }
       if (notifyMain) sendMain(current)
       sendOverlay(overlayStatus(current))
@@ -29,6 +32,7 @@ export function createStatusStream({ scan, sendMain, sendOverlay }) {
 
   function invalidate() {
     generation++
+    cleanup?.reset()
     current = pending = null
   }
 

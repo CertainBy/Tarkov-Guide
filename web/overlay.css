@@ -318,6 +318,10 @@ body {
 button.marker:is(:hover, :focus-visible) {
   outline: 2px solid var(--ov-ink);
   outline-offset: 2px;
+}
+
+/* Hover must not change the click target when an exit overlaps a quest. */
+button.marker:focus-visible {
   z-index: 9;
 }
 

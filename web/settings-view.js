@@ -88,6 +88,16 @@ const HOTKEY_SLOTS = {
   },
 }
 
+export function cleanupOption(btn, icon, enabled) {
+  return btn(
+    'pref:autoDeleteScreenshots',
+    '<div><strong>战局结束后自动删除定位截图</strong>' +
+      '<small>默认关闭。开启后，离局时只将本局新增的定位截图移入回收站。旧截图和普通图片会保留。</small></div>' +
+      icon(enabled ? 'square-check' : 'square', 19),
+    'row locate-opt ' + (enabled ? 'on' : ''), '', ' aria-pressed="' + Boolean(enabled) + '"',
+  )
+}
+
 export function createSettingsView({
   ui: { $, btn, icon, esc, modal, dlg }, desktopMeta, readError, bridge, logFoldersUi,
   taskProgress, taskCatalogSummaryText, getModel, applyPrefs, toast,
@@ -343,12 +353,12 @@ export function createSettingsView({
     const ovOpacityPct = opacityPercent(desktopPrefs.overlayOpacity)
     modal(
       '同步与设置',
-      btn('intro:open', icon('compass', 16) + '重新打开新手引导', 'textlink') +
-        '<h3>本机 PvE 日志</h3>' +
+      '<h3>本机 PvE 日志</h3>' +
         logFoldersUi.html +
         '<p class="muted">可直接选游戏安装目录，程序会自动识别其中的 Logs 或 build\\Logs。' +
         btn('position', '截图文件夹与定位设置 ' + icon('arrow-right', 14), 'textlink') +
         '</p>' +
+        cleanupOption(btn, icon, desktopPrefs.autoDeleteScreenshots) +
         '<p>监听本机游戏日志和截图目录（每 5 秒检查一次），按 PvE 模式和时间同步任务状态，不会覆盖手动标记、目标勾选、固定和笔记。想让某条任务重新跟随日志，在任务详情里点「恢复日志同步」。</p>' +
         btn(
           'follow',
@@ -574,7 +584,10 @@ export function createSettingsView({
         '</div><p id="updateStatus" role="status">' +
         renderUpdateStatus() +
         '</p>' +
-        btn('credits', '数据来源与许可说明', 'textlink'),
+        btn('credits', '数据来源与许可说明', 'textlink') +
+        '<div class="formactions">' +
+        btn('intro:open', icon('circle-help', 18) + '重新打开新手教程', 'secondary') +
+        '</div>',
     )
     updateSettingsSyncSection()
     if (logDraft) logFoldersUi.restoreDraft(logDraft)

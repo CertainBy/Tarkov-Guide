@@ -3,7 +3,7 @@ import { desktopDefaults } from './desktop-defaults.js'
 import { createTaskManual } from './task-manual.js'
 import { storyTasks } from './story-tasks.js'
 import { journalTasks, mapTaskGroups, taskIndex } from './task-book.js'
-import { createSettingsView } from './settings-view.js'
+import { createSettingsView, cleanupOption } from './settings-view.js'
 import { createTaskProgress } from './task-progress.js'
 import { formatClock, formatDateTime } from './time.js'
 import { locations } from './landmarks.js'
@@ -382,6 +382,7 @@ function applyDesktopPrefs(prefs) {
 }
 function applyPrefs({ prefs, hotkeyStatus: nextStatus } = {}) {
   applyDesktopPrefs(prefs)
+  renderLocateToggles()
   if (nextStatus) hotkeyStatus = nextStatus
   updatePinButton()
   updateOverlayButton()
@@ -957,7 +958,7 @@ function renderLocateToggles() {
         ' aria-pressed="' + Boolean(state.locate[k]) + '"',
       ),
     )
-    .join('')
+    .join('') + cleanupOption(btn, icon, desktopPrefs.autoDeleteScreenshots)
 }
 function updateShotDialog() {
   if (!dlg.open || !$('shotStatus')) return
@@ -965,6 +966,10 @@ function updateShotDialog() {
   if ($('shotStatus').textContent !== status) $('shotStatus').textContent = status
   folders.update(result)
   renderLocateToggles()
+  const report = result?.cleanupStatus
+  $('cleanupStatus').textContent = report && desktopPrefs.autoDeleteScreenshots
+    ? '最近一次清理已移入回收站 ' + report.moved + ' 张' + (report.failed ? '，另有 ' + report.failed + ' 张未能移动，已保留。' : '。')
+    : ''
   $('shotClear').hidden = !mapSession.position
 }
 function locateDialog() {
@@ -979,7 +984,7 @@ function locateDialog() {
       '<p class="muted">这里只设置截图目录；要指定游戏日志目录，请前往 ' +
       btn('settings', '同步与设置 ' + icon('arrow-right', 14), 'textlink') +
       '</p>' +
-      '<h3>定位显示与联动</h3><div id="locateOpts"></div>' +
+      '<h3>定位与截图管理</h3><div id="locateOpts"></div><div class="muted" id="cleanupStatus" role="status"></div>' +
       '<label for="shot">手动定位</label><input id="shot" placeholder="粘贴游戏截图原文件名或 X, Y, Z" aria-label="截图文件名或坐标"><div class="formactions">' +
       btn('landmarks', '选择地标', 'secondary') +
       btn('paste', '在图上定位', 'primary') +
@@ -1211,8 +1216,10 @@ function quickStart(action) {
     return
   }
   if (action === 'try') return dispatch(introTopic)
-  if (action === 'open') {
-    dlg.close()
+  const restart = action === 'open'
+  if (restart) {
+    introTopic = 'maps'
+    if (dlg.open) dlg.close()
     $('panel').scrollTop = 0
   }
   if (Object.hasOwn(introTopics, action)) introTopic = action
@@ -1221,7 +1228,7 @@ function quickStart(action) {
     const active = button.dataset.act === 'intro:' + introTopic
     button.classList.toggle('active', active)
     button.setAttribute('aria-pressed', String(active))
-    if (active && action === 'open') button.focus()
+    if (active && restart) button.focus()
   }
   const [tip, link] = introTopics[introTopic]
   $('quickTip').textContent = tip

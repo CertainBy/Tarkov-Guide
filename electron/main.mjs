@@ -6,6 +6,7 @@ import {
   nativeTheme,
   powerMonitor,
   protocol,
+  shell,
   Tray,
 } from 'electron'
 import { readFileSync } from 'node:fs'
@@ -15,6 +16,7 @@ import { detectGameFoldersAsync } from '../src/guide-monitor.mjs'
 import { logFolders, screenshotFolders } from '../src/screenshot-folders.mjs'
 import { registerCatalogs } from './catalogs.mjs'
 import { createStatusStream } from '../src/status-stream.mjs'
+import { createScreenshotCleanup } from '../src/screenshot-cleanup.mjs'
 import { createOverlay } from './overlay-window.mjs'
 import { createPreferences } from './preferences.mjs'
 import { createDesktopMonitor } from '../src/desktop-monitor.mjs'
@@ -194,6 +196,9 @@ async function init() {
   stateStore = createStateStore(paths.state, { debounceMs: 250 })
   const handleTrusted = windowIpc('main', () => win)
   const progress = registerProgressIpc(handleTrusted, stateStore)
+  const cleanup = createScreenshotCleanup({
+    trashItem: (path) => TEST_MODE ? testHooks.trashItem(path) : shell.trashItem(path),
+  })
   preferences = createPreferences({
     file: paths.window, testHooks,
     actions: {
@@ -204,12 +209,14 @@ async function init() {
     onChange(fields, overlayChanged) {
       if ('alwaysOnTop' in fields) mainWindow.applyAlwaysOnTop(fields.alwaysOnTop)
       if ('priceAutoRefresh' in fields) priceScheduler?.setEnabled(fields.priceAutoRefresh)
+      if ('autoDeleteScreenshots' in fields) cleanup.setEnabled(fields.autoDeleteScreenshots)
       if (overlayChanged) overlay.refresh()
       refreshTrayMenu()
       emitPrefsChanged()
     },
   })
 
+  cleanup.setEnabled(preferences.current.autoDeleteScreenshots)
   const detected = await detectGameFoldersAsync()
   const defaultShots = process.env.TARKOV_GUIDE_DEFAULT_SHOTS
     ? process.env.TARKOV_GUIDE_DEFAULT_SHOTS.split(';').filter(Boolean)
@@ -236,11 +243,12 @@ async function init() {
   priceScheduler = catalogs.priceScheduler
 
   desktopMonitor = createDesktopMonitor({
-    logDirectories, directories,
+    logDirectories, directories, cleanup,
     watch: process.env.TARKOV_GUIDE_DISABLE_WATCH !== '1',
     onChange: (kind, paths) => statusStream.push(kind, paths && { kind, paths }),
   })
   statusStream = createStatusStream({
+    cleanup,
     scan: (changes) => testHooks?.getStatus ? testHooks.getStatus() : desktopMonitor.scan(changes),
     sendMain(envelope) {
       if (!progress.reloading()) sendMain('guide:status-updated', envelope)

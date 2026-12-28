@@ -5,6 +5,18 @@ const manual = new RegExp(`(?:^|_)${xyz}(?:_${rotation}|$)`, 'i')
 const dated = new RegExp(`(\\d{4}[-.]\\d\\d[-.]\\d\\d(?:\\[\\d\\d-\\d\\d(?:-\\d\\d)?\\]|_\\d\\d-\\d\\d-\\d\\d))_${xyz}_${rotation}`, 'i')
 const toNum = (n) => Number(n.replace(',', '.'))
 
+// Manual positioning is deliberately permissive. Cleanup only accepts the
+// complete native PNG name with position, rotation and final numeric field.
+const nativeName = new RegExp(
+  '^\\d{4}-\\d\\d-\\d\\d\\[\\d\\d-\\d\\d(?:-\\d\\d)?\\]_' + xyz + '_' +
+    [shotNum, shotNum, shotNum, shotNum].join(',\\s*') + '_' + shotNum + '(?: \\(\\d+\\))?\\.png$', 'i',
+)
+export function nativeShotFile(name) {
+  if (!nativeName.test(name)) return null
+  const parsed = parseShotFile(name)
+  return parsed?.coords.q ? parsed : null
+}
+
 function coordinates(m, offset) {
   const [x, y, z] = m.slice(offset, offset + 3).map(toNum)
   if (![x, y, z].every(Number.isFinite)) return null

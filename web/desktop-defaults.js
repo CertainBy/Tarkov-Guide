@@ -4,6 +4,7 @@ export const desktopDefaults = Object.freeze({
   alwaysOnTop: false,
   closeToTray: false,
   quickStartSeen: false,
+  autoDeleteScreenshots: false,
   pinnedTasksOnly: false,
   hotkeyEnabled: true,
   hotkey: 'Alt+M',

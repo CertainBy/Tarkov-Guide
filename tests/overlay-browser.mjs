@@ -367,9 +367,10 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
       api.detail({ ...req, map: 'customs' }), api.startDrag('invalid'), api.sizeStep(99)])
   }), [false, false, false, false, false])
   const open = async (button) => {
-    const pending = electronApp.waitForEvent('window', { timeout: 4000 })
-    await button.click({ timeout: 3000 })
-    const panel = await pending
+    const [panel] = await Promise.all([
+      electronApp.waitForEvent('window', { timeout: 4000 }),
+      button.click({ timeout: 3000 }),
+    ])
     panel.setDefaultTimeout(3000)
     await panel.locator('h1:not(:empty)').waitFor()
     assert.equal(panel.url(), 'app://guide/overlay-detail.html')
@@ -475,6 +476,11 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
   await closed(mall, () => mall.click('header button'))
   await send({ map: point.map, focusExit: 0, quests: [] })
   const exit = overlay.locator('button.destination')
+  await exit.waitFor()
+  const layer = () => exit.evaluate((el) => getComputedStyle(el).zIndex)
+  const beforeHover = await layer()
+  await exit.hover()
+  assert.equal(await layer(), beforeHover, '悬停撤离点不应改变标记层级，避免挡住邻近任务旗')
   const info = await open(exit)
   const data = maps[point.map].exits[0]
   assert.equal(await info.innerText('h1'), data.name)

@@ -236,28 +236,47 @@ export function parseSession(app, notifications) {
   const modes = [],
     locations = [],
     events = []
-  let scene
+  let scene, pending, playing
   for (const [, stamp, line] of app.matchAll(/^(\d{4}-\d\d-\d\d [\d:.]+)\|([^\r\n]*)/gm)) {
     const mode = /\bSession mode:\s*(\w+)/i.exec(line)
     if (mode) {
       modes.push([stamp, mode[1].toLowerCase()])
-      scene = undefined
+      scene = pending = playing = undefined
       continue
     }
     if (modes.at(-1)?.[1] !== 'pve') continue
+    // Profile selection also happens at launch and after cancelled loads. Only
+    // accept a return to the profile following a confirmed start in this session.
+    if (/(?:^|\|)application\|CompleteSelectedProfile\b/.test(line)) {
+      if (playing && stamp > playing.startedAt) playing.endedAt = stamp
+      scene = pending = playing = undefined
+      continue
+    }
     // Local PvE can record only the current map in a Transit line. Never follow its destination.
     const location = /\bLocation:\s*(\w+)/i.exec(line) || /\[Transit\].*?\bLocations:\s*(\w+)/i.exec(line)
     if (location) {
-      locations.push({ stamp, key: location[1] })
+      pending = { stamp, key: location[1] }
+      locations.push(pending)
+      playing = undefined
       scene = undefined
       continue
     }
     // A preset alone may be a cancelled load. Use it only after the game confirms the start.
     const preset = /\bscene preset path:.*?\brcid:(\w+)\.scenespreset\.asset/i.exec(line)
-    if (preset) scene = sceneLocations[preset[1].toLowerCase()] || preset[1]
-    if (scene && /\bGameStarted\b/i.test(line)) {
-      if (mapKey(scene)) locations.push({ stamp, key: scene })
-      scene = undefined
+    if (preset) {
+      scene = sceneLocations[preset[1].toLowerCase()] || preset[1]
+      pending = playing = undefined
+    }
+    if (/\bGameStarted\b/i.test(line)) {
+      if (scene && mapKey(scene)) {
+        pending = { stamp, key: scene }
+        locations.push(pending)
+      }
+      if (pending && /(?:^|\|)application\|GameStarted\b/.test(line)) {
+        playing = pending
+        playing.startedAt = stamp
+      }
+      scene = pending = undefined
     }
   }
   // Use the mode recorded at the exact moment of each notification, even after a profile switch.
@@ -278,7 +297,7 @@ export function parseSession(app, notifications) {
 export function monitor({ logs, logDirectories, shots, directories }) {
   let cache = new Map()
   const scanShots = createShotIndex()
-  return (changes) => {
+  return (changes, cleanupSince) => {
     const selectedLogs = logDirectories?.current()
     const activeLogs = selectedLogs?.logs || logs
     const tasks = {},
@@ -313,8 +332,9 @@ export function monitor({ logs, logDirectories, shots, directories }) {
     const minTime = active?.start ?? Infinity
     const maxTime = active?.end ?? -Infinity
     const changed = changes?.paths ? (changes.kind === 'shots' ? changes.paths : []) : null
-    const { shot, shots: raidShots, shotFolders } = scanShots(
+    const { shot, shots: raidShots, shotFolders, cleanupFiles } = scanShots(
       selected?.shots || shots || [], minTime, maxTime, changed, active?.map,
+      active && raid.endedAt ? cleanupSince : undefined,
     )
     return {
       tasks,
@@ -323,6 +343,7 @@ export function monitor({ logs, logDirectories, shots, directories }) {
       raid,
       shot,
       shots: raidShots,
+      ...(cleanupFiles && { cleanupFiles }),
       logsFound: existsSync(activeLogs),
       logPath: activeLogs,
       logConfig: selectedLogs?.logConfig,

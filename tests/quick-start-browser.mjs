@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchDesktopGuide } from './guide-fixture.mjs'
+import { shotName } from './shot-name.mjs'
+import { localStamp } from '../web/core.js'
 import tasks from '../web/tasks.json' with { type: 'json' }
 
 const root = mkdtempSync(join(tmpdir(), 'guide-quick-start-'))
@@ -12,8 +14,8 @@ const b = tasks.find((t) => t.id === '657315df034d76585f032e01')
 const active = { status: 'active', stamp: '2026-05-08' }
 const oldState = { map: 'ground-zero', log: { [a.id]: active, [b.id]: active }, pins: [] }
 
-async function run(profile, test) {
-  const guide = await launchDesktopGuide({ dataDir: join(root, profile) })
+async function run(profile, test, options = {}) {
+  const guide = await launchDesktopGuide({ ...options, dataDir: join(root, profile) })
   const { page } = guide
   page.setDefaultTimeout(5000)
   const click = (act) => page.locator('[data-act="' + act + '"]').first().click()
@@ -55,6 +57,18 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await click('intro:skip')
     assert.ok(await page.locator('#quickStart').isHidden())
+    await page.locator('#settings').click()
+    assert.equal(await page.locator('#inside button').last().getAttribute('data-act'), 'intro:open')
+    await click('intro:open')
+    assert.ok(await page.locator('#quickStart').isVisible())
+    await click('intro:tasks')
+    await click('intro:done')
+    await page.keyboard.press('F1')
+    assert.ok(await page.locator('#quickStart').isHidden())
+    await page.locator('#settings').click()
+    await click('intro:open')
+    assert.equal(await page.locator('[data-act="intro:maps"]').getAttribute('aria-pressed'), 'true')
+    await click('intro:skip')
     assert.equal(read(guide.windowFile).quickStartSeen, true)
     assert.equal(existsSync(guide.stateFile), false)
   })
@@ -85,6 +99,53 @@ try {
   })
   await run('done', async (_guide, page) => assert.ok(await page.locator('#quickStart').isHidden()))
   console.log('新手引导可跳过、从设置重开、自选主题，跳过或完成后重启不再弹出')
+
+  const game = join(realpathSync.native(root), 'screenshots')
+  await run('cleanup', async (guide, page, click) => {
+    await guide.setHook(() => {
+      const hooks = globalThis.__tarkovTestHooks
+      hooks.trashed = []
+      hooks.trashItem = async (path) => { hooks.trashed.push(path) }
+    })
+    const trashed = () => guide.setHook(() => globalThis.__tarkovTestHooks.trashed)
+    const session = join(guide.logs, 'log_cleanup')
+    mkdirSync(session)
+    const app = join(session, 'test application_000.log')
+    const line = (text, offset = 0) => localStamp(new Date(Date.now() + offset)) + '|test|Info|application|' + text + '\n'
+    writeFileSync(app, line('Session mode: Pve', -5000) + line('Location: Sandbox', -4000) + line('GameStarted:1', -3000))
+    const old = join(game, shotName('12, 0, 1_0, 0, 0, 1_1.png'))
+    writeFileSync(old, 'old')
+    const toggle = 'pref:autoDeleteScreenshots'
+    const pressed = () => page.locator('dialog[open] [data-act="' + toggle + '"]').getAttribute('aria-pressed')
+    await click('settings')
+    assert.equal(await pressed(), 'false')
+    await click(toggle)
+    assert.equal(read(guide.windowFile).autoDeleteScreenshots, true)
+    await click('close')
+    await click('position')
+    assert.equal(await pressed(), 'true')
+    await click(toggle)
+    assert.equal(await pressed(), 'false')
+    await click(toggle)
+    await page.waitForTimeout(60)
+    const fresh = join(game, shotName('15, 0, 1_0, 0, 0, 1_1.png'))
+    writeFileSync(fresh, 'new')
+    writeFileSync(join(game, 'photo.png'), 'ordinary')
+    const readStatus = () => page.evaluate(async () => (await window.tarkovGuide.getStatus()).data)
+    assert.equal((await readStatus()).shot.x, 15)
+    assert.deepEqual(await trashed(), [])
+    appendFileSync(app, line('CompleteSelectedProfile'))
+    await page.waitForFunction(async () => (await window.tarkovGuide.getStatus()).data.cleanupStatus?.moved === 1)
+    assert.equal('cleanupFiles' in await readStatus(), false)
+    assert.deepEqual(await trashed(), [fresh])
+    assert.ok(existsSync(old))
+    await click('close')
+  }, { game })
+  await run('cleanup', async (_guide, page, click) => {
+    await click('settings')
+    assert.equal(await page.locator('[data-act="pref:autoDeleteScreenshots"]').getAttribute('aria-pressed'), 'true')
+  })
+  console.log('自动清理默认关闭、双入口开关同步、离局筛选、主窗路径隔离与重启偏好通过')
 
   mkdirSync(join(root, 'legacy'))
   writeFileSync(join(root, 'legacy', 'window.json'), JSON.stringify({ closeToTray: true }))

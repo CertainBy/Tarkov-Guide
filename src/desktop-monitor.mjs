@@ -21,14 +21,14 @@ export function createScanRuntime(onChange) {
       sources = options
       if (sources.watch && !hub) hub = watchHub({ logDirectories, directories, onChange })
       if (!changes || reconcileOnly) hub?.reconcile()
-      const data = reconcileOnly ? null : scan(changes)
+      const data = reconcileOnly ? null : scan(changes, sources.cleanupSince)
       return { data, paths: hub?.activePaths() ?? [] }
     },
     close: () => hub?.close(),
   }
 }
 
-export function createDesktopMonitor({ logDirectories, directories, onChange, watch = true }) {
+export function createDesktopMonitor({ logDirectories, directories, onChange, watch = true, cleanup }) {
   const requests = new Map()
   let worker, fallback, nextId = 0, closed = false, paths = []
 
@@ -75,7 +75,7 @@ export function createDesktopMonitor({ logDirectories, directories, onChange, wa
   function request(changes, reconcileOnly = false) {
     if (closed) return Promise.resolve(null)
     const id = ++nextId
-    const options = { logs: logDirectories.current(), shots: directories.selection(), watch }
+    const options = { logs: logDirectories.current(), shots: directories.selection(), watch, cleanupSince: cleanup?.since() }
     const message = { id, options, changes, reconcileOnly }
     const { promise, resolve, reject } = Promise.withResolvers()
     requests.set(id, { message, resolve, reject })

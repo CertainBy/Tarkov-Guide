@@ -1,3 +1,21 @@
+# Tarkov-Guide v0.2.1 发布说明
+
+## 本次更新
+
+- **离局后清理定位截图。** 在「同步与设置」或「截图定位」中开启「战局结束后自动删除定位截图」。此功能默认关闭。开启后，程序会在日志确认 PvE 战局结束时，把本局新增的定位截图移入 Windows 回收站。旧截图和普通图片会保留。想留下本局截图，离局前关闭开关即可。
+- **重新打开新手教程。** 点右上角齿轮，滚到「同步与设置」最底部，点「重新打开新手教程」。教程不占用快捷键。
+- **修复悬浮地图上的点击冲突。** 鼠标经过撤离点时，图标不再浮到附近的任务旗上方，方便点击任务查看实景图和攻略。
+
+## 下载与升级
+
+下载 Windows x64 便携包 `Tarkov-Guide-Portable-0.2.1-x64.zip`，解压到可写目录，双击 `Tarkov-Guide.exe`。从旧版升级时，建议先在「同步与设置」导出备份，退出旧版并保留原来的 `data\` 目录。
+
+便携包未签名。可用随附的 `.sha256` 文件核对下载内容。
+
+## 免责声明与来源
+
+Tarkov-Guide 是玩家制作的非官方工具，仅供个人非商业使用。部分任务攻略和实景图取自 [Escape from Tarkov Wiki](https://escapefromtarkov.fandom.com/)，部分地图资料取自 [Tarkov.dev](https://tarkov.dev/maps)。游戏、图片和资料的权利归各自权利人所有。任务、报价和撤离条件请以游戏内信息为准。更多来源及许可见 [README](https://github.com/CertainBy/Tarkov-Guide/blob/v0.2.1/README.md)。
+
 # Tarkov-Guide v0.2.0 发布说明
 
 Windows x64 便携包 `Tarkov-Guide-Portable-0.2.0-x64.zip`。解压到可写目录，双击 `Tarkov-Guide.exe` 即可使用，无需安装 Node.js 或登录账号。
