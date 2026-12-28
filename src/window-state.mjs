@@ -1,6 +1,7 @@
 import { desktopDefaults, opacityPercent, preferenceToggles, shortcutKeys } from '../web/desktop-defaults.js'
 import { readFileSync } from 'node:fs'
 import { writeAtomicSync } from './data-dir.mjs'
+import { overlayMinimum } from './overlay-geometry.mjs'
 
 export const DEFAULT_WINDOW_PREFS = Object.freeze({
   bounds: Object.freeze({ width: 1360, height: 860 }),
@@ -107,8 +108,8 @@ function preferences(input, previous = DEFAULT_WINDOW_PREFS) {
   }
   const overlayBounds = input?.overlayBounds
   if (overlayBounds) {
-    prefs.overlayBounds.width = Math.max(260, size(overlayBounds.width, previous.overlayBounds.width))
-    prefs.overlayBounds.height = Math.max(220, size(overlayBounds.height, previous.overlayBounds.height))
+    prefs.overlayBounds.width = Math.max(overlayMinimum.width, size(overlayBounds.width, previous.overlayBounds.width))
+    prefs.overlayBounds.height = Math.max(overlayMinimum.height, size(overlayBounds.height, previous.overlayBounds.height))
     if (Number.isFinite(overlayBounds.x) && Number.isFinite(overlayBounds.y)) {
       prefs.overlayBounds.x = Math.round(overlayBounds.x)
       prefs.overlayBounds.y = Math.round(overlayBounds.y)

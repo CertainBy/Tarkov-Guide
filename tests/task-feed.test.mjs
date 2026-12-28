@@ -32,6 +32,30 @@ test('随包 PvE 目录保留狗牌变体、掷弹兵商人等级及无地图任
     ? t.mapScope === 'specific' : ['general', 'unknown'].includes(t.mapScope))))
 })
 
+test('小本生意 3 的森林目标与地标一致，上游修订后不再交换坐标', () => {
+  const id = '66631493312343839d032d22'
+  const village = '666733e565831d5bafa18bbb'
+  const mill = '666733e7430c8972d6a5f438'
+  const raw = sources()
+  const checkpoint = { x: 195.98, z: -7.24, y: 1.03 }
+  const backyard = { x: -88.7, z: -717.61, y: 12.55 }
+  const objective = (id, position) => ({ id, description: id, type: 'plantItem', zones: [{ map: 'forest', position }] })
+  const task = raw.tasks.data.tasks[taskId]
+  raw.tasks.data.tasks = { [id]: task }
+  Object.assign(raw.tasks_zh.data, { [village]: '河边村庄', [mill]: '锯木厂' })
+  const bundled = JSON.parse(readFileSync(new URL('../web/tasks.json', import.meta.url))).find(t => t.id === id)
+  const points = t => [village, mill].map(id => t.goals.find(g => g.id === id).points[0])
+  const expected = [['woods', -88.7, -717.61, 12.6], ['woods', 195.98, -7.24, 1]]
+  assert.deepEqual(points(bundled), expected)
+  const build = () => points(buildTaskCatalog(raw, { mapKeys }).tasks[0])
+  task.objectives = [objective(mill, backyard), objective(village, checkpoint)]
+  assert.deepEqual(build(), expected)
+  task.objectives = [objective(village, backyard), objective(mill, checkpoint)]
+  assert.deepEqual(build(), expected)
+  task.objectives = [objective(village, { ...checkpoint, x: 197 }), objective(mill, backyard)]
+  assert.equal(build()[0][1], 197)
+})
+
 function sources() {
   const task = {
     name: 'taskName', normalizedName: 'first-task', trader: 'tr', minPlayerLevel: 0, map: 'night',
@@ -307,6 +331,7 @@ function fixture(t, bundled = buildTaskCatalog(sources(), { mapKeys })) {
   const calls = []
   async function request(url, options) {
     assert.equal(options.redirect, 'error')
+    assert.equal(options.cache, 'no-store')
     assert.ok(options.signal instanceof AbortSignal)
     const key = url.split('/').at(-1)
     assert.equal(url, 'https://json.tarkov.dev/pve/' + key)

@@ -1,5 +1,6 @@
 import { searchIndex } from './catalog.js'
 import { marketView } from './market-view.js'
+import { priceUpdateLabel } from './market.js'
 import { equipmentView } from './equipment-view.js'
 import { formatDateTime } from './time.js'
 
@@ -38,12 +39,13 @@ export function referenceView(services) {
     if (status?.updating) return { text: '正在获取 PvE 报价…', cls: '' }
     if (status?.lastError) {
       return {
-        text: '更新失败，保留本地报价 · ' + localTime(asOf) + '（' + status.lastError + '）',
+        text: '更新失败，' + status.lastError + ' · 保留本地报价 ' + localTime(asOf),
         cls: 'red',
       }
     }
     if (status?.lastSuccessAt) {
-      return { text: '已更新 · 最新扫描 ' + localTime(asOf), cls: '' }
+      const scan = status.lastResult === 'sameScan' ? ' ' : ' · 最新扫描 '
+      return { text: priceUpdateLabel(status.lastResult) + scan + localTime(asOf), cls: '' }
     }
     return { text: 'PvE · 最新扫描 ' + localTime(asOf), cls: '' }
   }
@@ -52,6 +54,7 @@ export function referenceView(services) {
     if (!target) return
     const info = formatPriceState(priceStatus, target.prices)
     target.updating = Boolean(priceStatus?.updating)
+    target.priceFailed = Boolean(priceStatus?.lastError)
     target.priceMessage = info.text
     target.priceMessageCls = info.cls
   }

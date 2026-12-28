@@ -1,10 +1,13 @@
 import { preferenceToggles, shortcutKeys } from '../web/desktop-defaults.js'
 import { globalShortcut } from 'electron'
+import { existsSync } from 'node:fs'
 import { clampOverlayOpacity, createWindowStateStore, normalizeAccelerator } from '../src/window-state.mjs'
 
 const shortcuts = Object.entries(shortcutKeys)
 
 export function createPreferences({ file, actions, onChange, testHooks }) {
+  // Capture this before the first resize writes window.json. Older profiles have no guide flag.
+  const firstRun = !existsSync(file)
   const store = createWindowStateStore(file)
   let prefs = store.load()
   let hotkeys = {}
@@ -61,7 +64,7 @@ export function createPreferences({ file, actions, onChange, testHooks }) {
   }
 
   return {
-    get current() { return prefs },
+    get current() { return { ...prefs, firstRun } },
     get hotkeys() { return hotkeys },
     register, update, persist,
     resetOverlay(bounds) {

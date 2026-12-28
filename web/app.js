@@ -107,7 +107,7 @@ const btn = (a, body, c = '', label = '', extraAttrs = '') =>
   '</button>'
 const tool = (a, i, l, c = '', extraAttrs = '') => btn(a, icon(i, 19), 'square ' + c, l, extraAttrs)
 const desktopMeta = {
-  version: boot?.version || '0.1.0',
+  version: boot?.version,
   dataDir: boot?.dataDir || '',
   dataDirSource: boot?.dataDirSource || 'portable',
 }
@@ -203,7 +203,7 @@ const reference = referenceView({
 let generalExpanded = true
 const visibleGoals = () =>
   allTasks()
-    .filter((t) => pinned(t) || status(t.id) === 'active')
+    .filter((t) => pinned(t) || (!desktopPrefs.pinnedTasksOnly && status(t.id) === 'active'))
     .filter((t) => status(t.id) !== 'done')
 const floorNames = FLOOR_NAMES
 const floors = () => getMapFloors(current())
@@ -363,7 +363,13 @@ function updateOverlayButton() {
 function applyDesktopPrefs(prefs) {
   const prevAuto = desktopPrefs?.taskLogAutoRefresh !== false
   const prevOnline = isOnlineGuidesEnabled()
+  const prevPinnedOnly = desktopPrefs.pinnedTasksOnly
   if (prefs) desktopPrefs = Object.assign({}, desktopPrefs, prefs)
+  if (initialized && prevPinnedOnly !== desktopPrefs.pinnedTasksOnly) {
+    updateTaskFilter()
+    paint()
+    sendOverlayContext()
+  }
   if (initialized && prevAuto !== desktopPrefs.taskLogAutoRefresh) {
     lastSyncNoticeSource = 'log'
     taskLogNotice = {
@@ -490,15 +496,15 @@ function left() {
   ]
     .map(([k, i, s, extra]) => btn('tab:' + k, icon(i, 16) + '<span>' + s + '</span>' + extra, tab === k ? 'active' : ''))
     .join('')
-  const panel = $('panel'),
+  const panel = $('panelContent'),
     act = $('action')
   act.innerHTML = ''
   if (tab === 'exits') {
     const exits = m.exits.map((e, i) => ({ ...e, i })).filter((e) => e.side === 'shared' || e.side === side)
     panel.innerHTML =
-      '<div class="segment">' +
+      '<div class="segment" role="group" aria-label="阵营撤离点">' +
       ['pmc', 'scav']
-        .map((s) => btn('side:' + s, s === 'pmc' ? 'PMC' : 'Scav', s === side ? 'active' : ''))
+        .map((s) => btn('side:' + s, s === 'pmc' ? 'PMC' : 'Scav', s === side ? 'active' : '', '', ' aria-pressed="' + (s === side) + '"'))
         .join('') +
       '</div><p class="muted">双击 O，以本局清单为准。选中出口查看条件和位置。</p>' +
       (exits
@@ -590,17 +596,13 @@ function mapLandmarks(k = key) {
 function activeBearing(pos = mapSession.position) {
   return pos?.heading && state.locate.heading ? bearingLabel(pos.heading.bearing) : null
 }
-function collectMapQuests({ targetMap, markersOnly = false } = {}) {
+function collectMapQuests({ targetMap } = {}) {
   const list = []
   for (const t of visibleGoals()) {
     for (const g of t.goals) {
       if (checked(t, g) >= g.n) continue
       for (const [k, a, b, alt] of g.points) {
         if (targetMap && k !== targetMap) continue
-        if (markersOnly) {
-          list.push({ map: k, at: [a, b] })
-          continue
-        }
         list.push({
           map: k,
           at: [a, b],
@@ -625,7 +627,7 @@ function buildOverlaySnapshot({ explicit = false, focusAt = null, focusZoom = nu
     trail: mapSession.trail,
     layers: { ...state.layers },
     locate: { ...state.locate },
-    quests: collectMapQuests({ markersOnly: true }),
+    quests: collectMapQuests(),
     explicit,
     focusAt,
     focusZoom,
@@ -642,6 +644,21 @@ function scheduleOverlayContextSync() {
   clearTimeout(overlaySyncTimer)
   overlaySyncTimer = setTimeout(sendOverlayContext, 60)
 }
+function updateTaskFilter() {
+  const only = desktopPrefs.pinnedTasksOnly
+  const button = $('taskFilter')
+  button.setAttribute('aria-pressed', String(only))
+  button.innerHTML = icon(only ? 'square-check' : 'square', 17) + '只看固定任务'
+  const hint = $('taskFilterHint')
+  let message = ''
+  if (only) {
+    if (!state.layers.tasks) message = '任务点已隐藏。在「图层」里勾选「任务目标」即可显示。'
+    else if (!state.pins.length) message = '还没固定任务。在任务详情中点「固定到本局」。'
+    else if (!collectMapQuests({ targetMap: key }).length) message = '本图没有未完成的固定任务点。'
+  }
+  hint.hidden = !message
+  hint.textContent = message
+}
 function mapTools() {
   const { position } = mapSession
   const bearing = activeBearing()
@@ -651,6 +668,7 @@ function mapTools() {
   $('mapTools').innerHTML =
     '<div class="maptop">' +
     btn('layers', icon('layers', 18) + '图层 ' + icon('chevron-down', 14), 'floating') +
+    btn('pref:pinnedTasksOnly', '', 'floating', '', ' id="taskFilter" title="只筛选主地图和悬浮小窗的任务标记"') +
     (floors().length > 1
       ? btn(
           'floor',
@@ -664,6 +682,7 @@ function mapTools() {
       'floating send-overlay-btn',
       '将当前地图、楼层与标记发送到置顶悬浮小窗',
     ) +
+    '<span id="taskFilterHint" role="status" hidden></span>' +
     '</div>' +
     '<div class="compass" style="--angle:' +
     mapCanvas.getRegion().north +
@@ -680,6 +699,7 @@ function mapTools() {
       'floating loc ' + (position ? 'set' : ''),
     ) +
     (xyzText ? '<output id="xyz" aria-label="截图坐标">' + esc(xyzText) + '</output>' : '')
+  updateTaskFilter()
   $('legend').innerHTML =
     '<span class="blue">' +
     SELF_LEGEND_SVG +
@@ -933,6 +953,8 @@ function renderLocateToggles() {
           '</small></div>' +
           icon(state.locate[k] ? 'square-check' : 'square', 19),
         'row locate-opt ' + (state.locate[k] ? 'on' : ''),
+        '',
+        ' aria-pressed="' + Boolean(state.locate[k]) + '"',
       ),
     )
     .join('')
@@ -1009,6 +1031,7 @@ function applyTaskCatalog(catalog) {
 }
 function renderApp() {
   left()
+  updateTaskFilter()
   paint()
   topbar()
   scheduleOverlayContextSync()
@@ -1126,7 +1149,7 @@ const mapActions = {
         danger: '已知危险区',
         switches: '开关位置',
       })
-        .map(([k, v]) => btn('layer:' + k, v + icon(state.layers[k] ? 'square-check' : 'square'), 'row'))
+        .map(([k, v]) => btn('layer:' + k, v + icon(state.layers[k] ? 'square-check' : 'square'), 'row', '', ' aria-pressed="' + Boolean(state.layers[k]) + '"'))
         .join('') + '<p class="muted">选中出口时会保留该标记。主建筑优先显示，放大后逐步展开次级建筑与街道。</p>',
     )
   },
@@ -1134,6 +1157,7 @@ const mapActions = {
     state.layers[id] = !state.layers[id]
     save()
     if (id === 'danger') drawBase()
+    if (id === 'tasks') updateTaskFilter()
     paint()
     scheduleOverlayContextSync()
     dispatch('layers')
@@ -1173,6 +1197,37 @@ const mapActions = {
   },
 }
 
+const introTopics = {
+  maps: ['点地图名切换地图。选中撤离点，就能看到位置和撤离条件。', '选择地图'],
+  position: ['在游戏里按截图键，蓝点会标出截图时的位置。没看到蓝点？先检查截图目录。', '设置截图目录'],
+  tasks: ['在任务详情点「固定到本局」，再勾选地图上的「只看固定任务」，小窗也会同步。', '打开任务手册'],
+}
+let introTopic = 'maps'
+function quickStart(action) {
+  const panel = $('quickStart')
+  if (action === 'skip' || action === 'done') {
+    panel.hidden = true
+    $('area').focus()
+    return
+  }
+  if (action === 'try') return dispatch(introTopic)
+  if (action === 'open') {
+    dlg.close()
+    $('panel').scrollTop = 0
+  }
+  if (Object.hasOwn(introTopics, action)) introTopic = action
+  panel.hidden = false
+  for (const button of panel.querySelectorAll('.segment button')) {
+    const active = button.dataset.act === 'intro:' + introTopic
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+    if (active && action === 'open') button.focus()
+  }
+  const [tip, link] = introTopics[introTopic]
+  $('quickTip').textContent = tip
+  panel.querySelector('[data-act="intro:try"]').innerHTML = link + icon('arrow-right', 14)
+}
+
 const appActions = {
   close: () => dlg.close(),
   'refresh-task-logs': manualRefreshTaskLogs,
@@ -1206,6 +1261,7 @@ const appActions = {
 function dispatch(a, triggerEl = null) {
   const [cmd, ...params] = a.split(':')
   const [id, arg] = params
+  if (cmd === 'intro') return quickStart(id)
   if (cmd === 'open-guide') return gallery.openGuide(triggerEl, { bubbleQuest, expanded: taskManual.expanded })
   if (cmd === 'retry-guide-img') return gallery.retry(triggerEl)
   if (!lightbox.open && !(cmd === 'pref' && id === 'onlineTaskGuides')) hideBubble()
@@ -1235,7 +1291,10 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || lightbox.open) return
   if (dlg.open) return
-  if (e.key === 'Escape') hideBubble()
+  if (e.key === 'Escape') {
+    if ($('quickStart').contains(document.activeElement)) quickStart('skip')
+    else hideBubble()
+  }
 })
 function applyTaskEventsFrom(data, { forceTasks, feedbackSource }) {
   const { changed, pendingChanged, feedback } = taskProgress.observe(state, data, {
@@ -1419,6 +1478,10 @@ async function sync() {
 initialized = true
 setMap(key, false)
 topbar()
+if (boot?.prefs?.firstRun && !desktopPrefs.quickStartSeen && !boot.state && !boot.corruptBackup && !boot.readError) {
+  quickStart('maps')
+  void bridge.updatePrefs({ quickStartSeen: true }).catch(() => toast('未能保存引导设置。'))
+}
 if (queuedCatalog) {
   applyTaskCatalog(queuedCatalog)
   queuedCatalog = null

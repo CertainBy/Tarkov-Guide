@@ -92,6 +92,8 @@ let lastRaid = ''
 let lastShot = null
 let hasExplicitPin = false
 
+let selected = null
+let winDrag = null
 const grid = $('map')
 const canvas = createMapCanvas({
   container: grid,
@@ -106,14 +108,51 @@ const canvas = createMapCanvas({
   icon,
   esc,
   compact: true,
-  interactiveMarkers: false,
+  interactiveMarkers: (action) => /^(quest|exit):\d+$/.test(action),
+  onPaint: followDetail,
   ignorePointerSelector: 'button,input,label,.overlay-bar,.ov-zoom',
 })
 
 function canvasSnapshot() {
   const { layers, locate, side, focusExit, position, trail, quests } = state
-  return { layers, locate, side, focusExit, position, trail, quests }
+  return {
+    layers, locate, side, focusExit, position, trail,
+    quests: quests.map((point, index) => ({
+      ...point, title: point.title || '任务目标', action: 'quest:' + index,
+    })),
+  }
 }
+
+function closeDetail() {
+  if (selected) void bridge.detail(null)
+  selected = null
+}
+
+bridge.onDetailClosed(() => { selected = null })
+
+function anchorY(at) {
+  return Math.round(grid.offsetTop + Math.max(0, Math.min(grid.clientHeight, canvas.screen(at)[1])))
+}
+
+function followDetail() {
+  if (!selected) return
+  const y = anchorY(selected.at)
+  if (selected.y !== y) {
+    selected.y = y
+    void bridge.detail({ y })
+  }
+}
+
+$('markers').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-mark]')
+  if (!button || prefs.overlayClickThrough || canvas.isStopClick()) return
+  const mark = canvas.getMarks()[Number(button.dataset.mark)]
+  if (!mark) return
+  const [kind, index] = mark.action.split(':')
+  const y = anchorY(mark.at)
+  selected = { kind, at: mark.at, y, title: mark.title, info: mark.info, quest: mark.quest }
+  void bridge.detail({ kind, index: Number(index), map: state.map, y })
+})
 
 function paintOverlay() {
   canvas.paint(canvasSnapshot())
@@ -129,11 +168,11 @@ function updateHud() {
   const floorBtn = $('ovFloorBtn')
   if (floors.length > 1) {
     const label = floorLabel(curFloorId)
-    floorPill.hidden = false
-    floorPill.textContent = label
+    floorPill.hidden = true
     floorBtn.hidden = false
     floorBtn.innerHTML = icon('building-2', 14) + '<span>' + esc(label) + '</span>'
     floorBtn.title = '切换楼层（当前：' + label + '）'
+    floorBtn.setAttribute('aria-label', '切换楼层，当前' + label)
   } else {
     floorPill.hidden = true
     floorBtn.hidden = true
@@ -158,6 +197,8 @@ function updateHud() {
 
   const locked = Boolean(prefs.overlayClickThrough)
   document.body.classList.toggle('is-locked', locked)
+  $('markers').inert = locked
+  if (locked) cancelDrag()
   const lockKey = prefs.overlayLockHotkey
   const hideKey = prefs.overlayHotkey
   const unlock = lockKey ? '按 ' + lockKey + ' 解锁' : '右键托盘图标解锁'
@@ -170,6 +211,9 @@ function updateHud() {
   $('ovMainBtn').innerHTML = icon('square-arrow-out-up-right', 14)
   $('ovHideBtn').innerHTML = icon('x', 14)
   $('ovHideBtn').title = '隐藏悬浮窗' + (hideKey ? '（' + hideKey + '）' : '')
+
+  document.querySelector('[data-ov="smaller"]').innerHTML = icon('shrink', 15)
+  document.querySelector('[data-ov="larger"]').innerHTML = icon('expand', 15)
 
   const zoomBtns = $('ovZoom').querySelectorAll('button')
   if (zoomBtns[0]) zoomBtns[0].innerHTML = icon('scan', 14)
@@ -200,6 +244,7 @@ function updateHud() {
 
 function switchMap(nextKey, { floorIndex = 0, resetDynamic = true, fitView = true } = {}) {
   if (!Object.hasOwn(locations, nextKey)) return
+  closeDetail()
   state.map = nextKey
   state.floor = floorIndex
   if (resetDynamic) {
@@ -231,6 +276,12 @@ function applySnapshot(snapshot) {
   if (Array.isArray(snapshot.quests)) {
     state.quests = snapshot.quests
   }
+
+  if (selected?.kind === 'quest' && (!state.layers.tasks || !state.quests.some((q) =>
+    q.map === state.map && q.at[0] === selected.at[0] && q.at[1] === selected.at[1] &&
+    q.taskId === selected.quest?.taskId && q.goalId === selected.quest?.goalId &&
+    (q.title || '任务目标') === selected.title && (q.info || '') === selected.info))) closeDetail()
+  if (selected?.kind === 'exit' && !state.layers.exits && state.focusExit < 0) closeDetail()
 
   if (snapshot.explicit) {
     hasExplicitPin = true
@@ -341,44 +392,53 @@ function applyPrefs(payload) {
   updateHud()
 }
 
-// Drag the frameless overlay window via main-process moveBy so focusable:false never loses dragging or steals focus.
-const dragHandle = $('overlayDrag')
-let winDrag = null
-let moveInFlight = false
-let pendingDx = 0
-let pendingDy = 0
-function flushOverlayMove() {
-  if (moveInFlight || (pendingDx === 0 && pendingDy === 0)) return
-  const dx = pendingDx
-  const dy = pendingDy
-  pendingDx = 0
-  pendingDy = 0
-  moveInFlight = true
-  void bridge.moveBy(dx, dy).catch(() => {}).finally(() => {
-    moveInFlight = false
-    if (pendingDx !== 0 || pendingDy !== 0) flushOverlayMove()
-  })
+// Pointer capture keeps drags alive outside this non-activating window.
+// Send displacement from the original screen point, never window-relative deltas.
+for (const edge of ['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']) {
+  const handle = document.createElement('div')
+  handle.dataset.edge = edge
+  handle.style.cursor = edge + '-resize'
+  handle.title = '拖动调整窗口大小'
+  if (edge.length === 2) handle.className = 'corner'
+  $('ovEdges').append(handle)
 }
-dragHandle.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || prefs.overlayClickThrough) return
-  dragHandle.setPointerCapture(e.pointerId)
-  winDrag = { x: e.screenX, y: e.screenY }
-  dragHandle.classList.add('dragging')
-})
-dragHandle.addEventListener('pointermove', (e) => {
+
+function cancelDrag() {
   if (!winDrag) return
-  const dx = Math.round(e.screenX - winDrag.x)
-  const dy = Math.round(e.screenY - winDrag.y)
-  if (dx === 0 && dy === 0) return
-  winDrag.x += dx
-  winDrag.y += dy
-  pendingDx += dx
-  pendingDy += dy
-  flushOverlayMove()
-})
-dragHandle.addEventListener('lostpointercapture', () => {
+  const { handle, id } = winDrag
   winDrag = null
-  dragHandle.classList.remove('dragging')
+  handle.classList.remove('dragging')
+  if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id)
+}
+
+document.addEventListener('pointerdown', (e) => {
+  const handle = e.target.closest('#overlayDrag, [data-edge]')
+  if (!handle || winDrag || e.button !== 0 || prefs.overlayClickThrough) return
+  handle.setPointerCapture(e.pointerId)
+  winDrag = { handle, id: e.pointerId, x: e.screenX, y: e.screenY, dx: 0, dy: 0 }
+  handle.classList.add('dragging')
+  void bridge.startDrag(handle.dataset.edge || 'move')
+})
+
+function updateDrag(e) {
+  if (!winDrag || e.pointerId !== winDrag.id) return
+  const end = e.type !== 'pointermove' || !(e.buttons & 1)
+  if (e.type === 'pointermove') {
+    const dx = Math.round(e.screenX - winDrag.x)
+    const dy = Math.round(e.screenY - winDrag.y)
+    if (!end && dx === winDrag.dx && dy === winDrag.dy) return
+    winDrag.dx = dx
+    winDrag.dy = dy
+  }
+  void bridge.drag(winDrag.dx, winDrag.dy, end)
+  if (end) cancelDrag()
+}
+
+for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+  document.addEventListener(type, updateDrag)
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelDrag()
 })
 
 $('ovOpacity').addEventListener('input', (e) => {
@@ -419,6 +479,10 @@ document.addEventListener('click', (e) => {
     case 'hide':
       void bridge.hide()
       break
+    case 'smaller':
+    case 'larger':
+      void bridge.sizeStep(btn.dataset.ov === 'larger' ? 1 : -1)
+      break
     case 'fit':
       canvas.fit()
       break
@@ -447,8 +511,8 @@ new ResizeObserver(() => {
   const height = grid.clientHeight
   if (width <= 0 || height <= 0) return
   if (width === lastGridWidth && height === lastGridHeight) return
+  canvas.drawContours()
+  canvas.resize(lastGridWidth, lastGridHeight)
   lastGridWidth = width
   lastGridHeight = height
-  canvas.drawContours()
-  canvas.fit()
 }).observe(grid)

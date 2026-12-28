@@ -54,6 +54,11 @@ test('在随包索引中试算、追加和批量导入本地图，校验混合�
   const { root, paths: { dir }, index, png } = fixture(t)
   mkdirSync(dir)
   const original = read('web/task-guides/index.json')
+  // Recreate a legacy remote-only entry in the temporary fixture. All shipped
+  // images now have offline copies, including the fatigue icon.
+  const legacy = original.entries.find(e => e.goalId && e.images[0]?.src === 'fatigue.webp')
+  assert.ok(legacy?.images[0].url)
+  delete legacy.images[0].src
   for (const entry of original.entries) {
     for (const image of entry.images) {
       if (!image.src) continue
@@ -62,9 +67,7 @@ test('在随包索引中试算、追加和批量导入本地图，校验混合�
       copyFileSync(join('web/task-guides', image.src), target)
     }
   }
-  const { taskId, goalId } = original.entries.find((e) => e.goalId && e.images.every((image) => image.url && !image.src))
-  const remoteFallback = original.entries.flatMap((entry) => entry.images).find((image) => image.url && !image.src)
-  assert.ok(remoteFallback)
+  const { taskId, goalId, images: [remoteFallback] } = legacy
   save(index, original)
   const cli = (...args) => spawnSync('python', ['scripts/import-task-guide.py', '--out-dir', dir, '--json', ...args],
     { encoding: 'utf8' })

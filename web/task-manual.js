@@ -292,6 +292,8 @@ export function createTaskManual({
         (collapsible
           ? '<button type="button" class="walkthrough-toggle" data-act="toggle-walkthrough" data-task-id="' +
             esc(t.id) +
+            '" aria-expanded="' +
+            String(isOpen) +
             '">' +
             (isOpen ? '收起攻略' : '展开完整攻略（共 ' + wt.steps.length + ' 步）') +
             '</button>'
@@ -357,8 +359,8 @@ export function createTaskManual({
             const goalSlides = entries.flatMap((entry) => entry.images.map((image) => ({ entry, image })))
             const guideMarkup = goalSlides.length
               ? full && !expandedDoneGoals.has(`${t.id}:${g.id}`)
-                ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}">展开实景图（${goalSlides.length} 张）</button>`
-                : gallery.renderGuideCards(goalSlides, 'goal', g.id, t.wikiLink || '') + (full ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}">收起实景图（${goalSlides.length} 张）</button>` : '')
+                ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}" aria-expanded="false">展开实景图（${goalSlides.length} 张）</button>`
+                : gallery.renderGuideCards(goalSlides, 'goal', g.id, t.wikiLink || '') + (full ? `<button type="button" class="goal-guides-toggle" data-act="toggle-goal-guides" data-task-id="${esc(t.id)}" data-goal-id="${esc(g.id)}" aria-expanded="true">收起实景图（${goalSlides.length} 张）</button>` : '')
               : ''
             return (
               '<div class="goal"><div>' +

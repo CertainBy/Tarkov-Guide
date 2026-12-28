@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { readFileSync } from 'node:fs'
 import maps from '../web/maps.json' with { type: 'json' }
+import tasks from '../web/tasks.json' with { type: 'json' }
 import { launchDesktopGuide } from './guide-fixture.mjs'
 
 const guide = await launchDesktopGuide({ width: 1280, height: 800 })
@@ -30,7 +31,8 @@ try {
   assert.equal(isolation.main, 'undefined')
   assert.equal(isolation.require, 'undefined')
   assert.equal(isolation.process, 'undefined')
-  assert.deepEqual(isolation.api, ['bootstrap', 'focusMain', 'hide', 'moveBy', 'onPrefsChanged', 'onSnapshot', 'onStatusUpdated', 'updatePrefs'])
+  assert.deepEqual(isolation.api, ['bootstrap', 'detail', 'drag', 'focusMain', 'hide', 'onDetailClosed',
+    'onPrefsChanged', 'onSnapshot', 'onStatusUpdated', 'sizeStep', 'startDrag', 'updatePrefs'])
 
   const prefKeys = ['overlayClickThrough', 'overlayFollowRaid', 'overlayHotkey', 'overlayLockHotkey', 'overlayOpacity']
   const initial = await overlay.evaluate(async () => {
@@ -47,13 +49,13 @@ try {
   await page.evaluate(() => window.tarkovGuide.syncOverlayContext({
     map: 'ground-zero', logPath: 'private', explicit: true, layers: { danger: true, logs: 'private' },
     position: { at: [1, 2], name: '标记', path: 'private', heading: { bearing: 12, screenDeg: 12, extra: 'private' } },
-    quests: [{ map: 'customs', at: [3, 4], taskId: 'private', note: 'private' }, { at: null }],
+    quests: [{ map: 'customs', at: [3, 4], title: '任务', info: '目标 · 高度 2 m', taskId: 'private', note: 'private' }, { at: null }],
     trail: [{ at: [1, 2], time: 3, file: 'private' }, { at: ['wrong'] }],
   }))
   const context = await overlay.evaluate(async () => (await window.tarkovOverlay.bootstrap()).snapshot)
   assert.ok(!JSON.stringify(context).includes('private'))
   assert.ok(!context.explicit)
-  assert.deepEqual(context.quests, [{ map: 'customs', at: [3, 4] }])
+  assert.deepEqual(context.quests, [{ map: 'customs', at: [3, 4], title: '任务', info: '目标 · 高度 2 m' }])
   assert.deepEqual(context.trail, [{ at: [1, 2], time: 3 }])
 
   const getNativeOverlay = () => electronApp.evaluate(({ BrowserWindow }) => {
@@ -301,9 +303,212 @@ try {
   assert.equal(await overlay.locator('#markers .you').count(), 0)
   assert.equal(await overlay.locator('#ovCoords').isVisible(), false)
 
+  await verifyOverlayInteractions(overlay, getNativeOverlay)
   assert.deepEqual(errors, [])
   assert.deepEqual(guide.pageErrors, [])
-  console.log('Electron overlay: isolated preload, focusless window, drag, opacity, click-through, status sync and hotkeys OK')
+  console.log('Electron overlay: isolation, resize, movement, marker windows, click-through, restore, status sync and hotkeys OK')
 } finally {
   await guide.close()
+}
+
+async function verifyOverlayInteractions(overlay, getNativeOverlay) {
+  const desktop = (fn) => electronApp.evaluate(fn)
+  const reset = () => page.evaluate(() => window.tarkovGuide.resetOverlayBounds())
+  const near = (value, target) => assert.ok(Math.abs(value - target) <= 2, value + ' ≈ ' + target)
+  const drag = async (selector, dx, dy) => {
+    const box = await overlay.locator(selector).boundingBox()
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await overlay.mouse.move(x, y)
+    await overlay.mouse.down()
+    await overlay.mouse.move(x + dx, y + dy)
+    await overlay.mouse.up()
+    await overlay.waitForTimeout(80)
+    return (await getNativeOverlay()).bounds
+  }
+  await reset()
+  await overlay.locator('[data-edge=se]').waitFor()
+  const original = (await getNativeOverlay()).bounds
+  const nw = await drag('[data-edge=nw]', 32, 24)
+  near(nw.x, original.x + 32)
+  near(nw.y, original.y + 24)
+  near(nw.x + nw.width, original.x + original.width)
+  near(nw.y + nw.height, original.y + original.height)
+  const east = await drag('[data-edge=e]', 20, 0)
+  near(east.width, nw.width + 20)
+  near(east.height, nw.height)
+  const min = await drag('[data-edge=se]', -260, -220)
+  near(min.width, 260)
+  near(min.height, 220)
+  await overlay.locator('[data-ov=larger]').click()
+  near((await getNativeOverlay()).bounds.width, 320)
+  await overlay.locator('[data-ov=smaller]').click()
+  near((await getNativeOverlay()).bounds.width, 260)
+  const resized = await drag('[data-edge=se]', 120, 100)
+  near(resized.width, 380)
+  near(resized.height, 320)
+  const moved = await drag('#overlayDrag', -40, -40)
+  near(moved.width, resized.width)
+  near(moved.height, resized.height)
+  await overlay.waitForTimeout(300)
+  const saved = JSON.parse(readFileSync(guide.windowFile, 'utf8')).overlayBounds
+  assert.equal(saved.width, 380)
+  assert.equal(saved.height, 320)
+
+  const point = { map: 'ground-zero', at: [80, 125], title: '任务 <img src=x>', info: '检查站点 · 高度 25.5 m', note: 'private' }
+  const send = (snapshot) => page.evaluate((data) => window.tarkovGuide.sendToOverlay(data), snapshot)
+  await send({ map: point.map, focusAt: point.at, quests: [point], layers: { tasks: true, exits: true } })
+  const flag = overlay.locator('button.quest')
+  await flag.waitFor({ timeout: 3000 })
+  assert.deepEqual(await flag.evaluate((el) => [getComputedStyle(el, '::after').content, el.classList.contains('has-guide')]), ['none', false])
+  assert.deepEqual(await overlay.evaluate(async () => {
+    const api = window.tarkovOverlay
+    const req = { kind: 'quest', map: 'ground-zero', index: 0, y: 100 }
+    return Promise.all([api.detail({ ...req, url: 'https://example.org' }), api.detail({ ...req, index: -1 }),
+      api.detail({ ...req, map: 'customs' }), api.startDrag('invalid'), api.sizeStep(99)])
+  }), [false, false, false, false, false])
+  const open = async (button) => {
+    const pending = electronApp.waitForEvent('window', { timeout: 4000 })
+    await button.click({ timeout: 3000 })
+    const panel = await pending
+    panel.setDefaultTimeout(3000)
+    await panel.locator('h1:not(:empty)').waitFor()
+    assert.equal(panel.url(), 'app://guide/overlay-detail.html')
+    return panel
+  }
+  const geometry = () => desktop(({ BrowserWindow, screen }) => {
+    const host = globalThis.__tarkovDesktopApp.getOverlayWindow().getBounds()
+    const detail = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/overlay-detail.html'))
+    return { host, area: screen.getDisplayMatching(host).workArea, panel: detail?.getBounds(),
+      focusable: detail?.isFocusable(), focused: detail?.isFocused(), top: detail?.isAlwaysOnTop() }
+  })
+  const closed = async (panel, action) => {
+    await Promise.all([panel.waitForEvent('close'), action()])
+    assert.equal((await geometry()).panel, undefined)
+  }
+  const task = await open(flag)
+  assert.equal(await task.innerText('h1'), point.title)
+  assert.equal(await task.innerText('p'), point.info)
+  assert.doesNotMatch(await task.innerText('body'), /private/)
+  assert.equal(await task.locator('img, a, script').count(), 0)
+  assert.deepEqual(await task.evaluate(() => [
+    typeof window.tarkovGuide, typeof window.tarkovOverlay, typeof window.require, typeof window.process,
+  ]), Array(4).fill('undefined'))
+  await task.evaluate(() => { window.location.href = 'app://guide/index.html' })
+  await task.waitForTimeout(80)
+  assert.equal(task.url(), 'app://guide/overlay-detail.html')
+  const first = await geometry()
+  assert.equal(first.focusable, false)
+  assert.equal(first.focused, false)
+  assert.equal(first.top, true)
+  const { area } = first
+  if (area.width >= 800) {
+    await desktop(({ screen }) => {
+      const win = globalThis.__tarkovDesktopApp.getOverlayWindow()
+      const { x, y } = screen.getDisplayMatching(win.getBounds()).workArea
+      win.setBounds({ x: x + 10, y: y + 10, width: 380, height: 320 })
+    })
+    const right = await geometry()
+    near(right.panel.x, right.host.x + right.host.width + 8)
+    const pan = await overlay.evaluate(() => {
+      for (let x = 30; x < 300; x += 20) {
+        if (document.elementFromPoint(x, 100)?.id === 'map') return x
+      }
+    })
+    await overlay.mouse.move(pan, 100)
+    await overlay.mouse.down()
+    await overlay.mouse.move(pan, 140)
+    await overlay.mouse.up()
+    await overlay.locator('[data-ov=zoom-in]').click()
+    const zoomed = await geometry()
+    near(zoomed.panel.y, right.panel.y + 52)
+    const at = await flag.boundingBox()
+    near(zoomed.panel.y + zoomed.panel.height / 2, zoomed.host.y + at.y + at.height / 2)
+    await drag('[data-edge=e]', 32, 0)
+    const grown = await geometry()
+    near(grown.panel.x, right.panel.x + 32)
+    near((await flag.boundingBox()).width, at.width)
+    await drag('#overlayDrag', area.width - 438, area.height - 336)
+    const left = await geometry()
+    near(left.panel.x + left.panel.width, left.host.x - 8)
+    assert.ok(left.panel.x >= area.x && left.panel.y >= area.y)
+    assert.ok(left.panel.y + left.panel.height <= area.y + area.height + 1)
+  }
+  // A denied navigation leaves Playwright locator actions waiting for a load.
+  const closeButton = await task.evaluate(() => document.querySelector('button').getBoundingClientRect().toJSON())
+  await closed(task, () => task.mouse.click(closeButton.x + 12, closeButton.y + 12))
+  await reset()
+  async function inspectGoal(taskId, goalIndex, pointIndex = 0) {
+    const t = tasks.find(t => t.id === taskId)
+    const goal = t.goals[goalIndex]
+    const [map, x, z, alt] = goal.points[pointIndex]
+    const p = { map, at: [x, z], alt, taskId, goalId: goal.id, title: t.name, info: goal.name }
+    await send({ map, focusAt: p.at, quests: [p], layers: { tasks: true } })
+    const panel = await open(overlay.locator('button.quest[title="' + t.name + '"]'))
+    await panel.locator('#guide').waitFor()
+    assert.equal(await panel.innerText('h1'), t.name)
+    return panel
+  }
+  const training = await inspectGoal('657315df034d76585f032e01', 0)
+  await training.locator('#photo img').evaluate(img => img.decode())
+  assert.equal(await training.innerText('#counter'), '1 / 3')
+  assert.match(await training.innerText('#caption'), /Tarbank/)
+  await training.click('#prev')
+  assert.equal(await training.innerText('#counter'), '3 / 3')
+  await training.click('#next')
+  await training.click('#photo')
+  assert.equal(await training.getAttribute('#photo', 'aria-pressed'), 'true')
+  await training.click('#next')
+  assert.equal(await training.getAttribute('#photo', 'aria-pressed'), 'false')
+  assert.equal(await training.innerText('#counter'), '2 / 3')
+  assert.equal(await training.locator('#sections ol li').count(), 3)
+  assert.ok(!(await geometry()).focused)
+  await closed(training, () => training.click('header button'))
+  for (const [i, src] of ['smuggler-s-boat', 'zb-1012'].entries()) {
+    const customs = await inspectGoal('675c1cf4a757ddd00404f0a3', 0, i)
+    assert.ok((await customs.getAttribute('#photo img', 'src')).startsWith('task-guides/customs/' + src))
+    await customs.locator('#photo img').evaluate(img => img.decode())
+    await closed(customs, () => customs.click('header button'))
+  }
+  const mall = await inspectGoal('64e7b99017ab941a6f7bf9d7', 0)
+  assert.ok(await mall.locator('#gallery').isHidden())
+  assert.match(await mall.innerText('#tip'), /手枪/)
+  await closed(mall, () => mall.click('header button'))
+  await send({ map: point.map, focusExit: 0, quests: [] })
+  const exit = overlay.locator('button.destination')
+  const info = await open(exit)
+  const data = maps[point.map].exits[0]
+  assert.equal(await info.innerText('h1'), data.name)
+  assert.equal(await info.innerText('small'), data.en)
+  assert.equal(await info.innerText('p'), data.note)
+  await closed(info, () => overlay.locator('#ovLockBtn').click())
+  await overlay.locator('#ovLockBanner').waitFor()
+  assert.equal(await exit.evaluate((el) => getComputedStyle(el).pointerEvents), 'none')
+  assert.deepEqual(await overlay.evaluate(() => {
+    const api = window.tarkovOverlay
+    return Promise.all([api.startDrag('se'), api.sizeStep(1), api.detail({ kind: 'exit', map: 'ground-zero', index: 0, y: 1 })])
+  }), [false, false, false])
+  await reset()
+  await overlay.locator('#ovLockBanner').waitFor({ state: 'hidden' })
+  // The story exit is synthesized by the shared canvas, not in maps.json.
+  await closed(await open(exit), () => send({ map: 'terminal', focusExit: 0, side: 'pmc' }))
+  const boat = await open(exit.filter({ hasText: '剧情撤离船' }))
+  assert.equal(await boat.innerText('h1'), '剧情撤离船（示意）')
+  assert.equal(await boat.innerText('small'), 'Story evacuation')
+  assert.match(await boat.innerText('p'), /门禁与排水/)
+  await closed(boat, () => send({ map: 'customs', focusExit: 17 }))
+  await exit.filter({ hasText: 'ZB-1011' }).waitFor()
+  await drag('[data-edge=se]', -80, -60)
+  await closed(await open(exit), () => overlay.locator('#ovHideBtn').click())
+  assert.equal((await getNativeOverlay()).visible, false)
+  await desktop(() => globalThis.__tarkovDesktopApp.getOverlayWindow().destroy())
+  const reopened = electronApp.waitForEvent('window')
+  await desktop(() => globalThis.__tarkovDesktopApp.toggleOverlay())
+  const restored = await reopened
+  await restored.locator('[data-edge=se]').waitFor()
+  const after = await geometry()
+  near(after.host.width, 380)
+  near(after.host.height, 320)
+  assert.equal(after.panel, undefined)
+  // Leave the child open so fixture shutdown exercises parent/child teardown.
+  await open(restored.locator('button.destination'))
 }

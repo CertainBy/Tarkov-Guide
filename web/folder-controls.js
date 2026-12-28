@@ -93,7 +93,22 @@ function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancel
     }
   }
 
-  return { action, update }
+  function captureDraft() {
+    const input = field('Path')
+    if (!input || field('Editor').hidden) return null
+    return { value: input.value, start: input.selectionStart, end: input.selectionEnd }
+  }
+
+  function restoreDraft(draft) {
+    const input = field('Path')
+    if (!draft || !input) return
+    field('Editor').hidden = false
+    input.value = draft.value
+    input.setSelectionRange(draft.start, draft.end)
+    controls()
+  }
+
+  return { action, update, captureDraft, restoreDraft }
 }
 
 export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide }) {
@@ -197,5 +212,5 @@ export function logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridg
     editor.update(config, result ? '' : '正在读取本机日志配置…')
   }
 
-  return { html, update, action: editor.action }
+  return { html, update, action: editor.action, captureDraft: editor.captureDraft, restoreDraft: editor.restoreDraft }
 }

@@ -167,14 +167,16 @@ export function marketView(ui, { id } = {}) {
     if (!target) return
     target.textContent = data.priceMessage || 'PvE · 最新扫描 ' + localTime(data.prices.asOf)
     target.className = 'ref-heading-meta' + (data.priceMessageCls ? ' ' + data.priceMessageCls : '')
-    $('priceUpdate').disabled = !!data.updating
+    const button = $('priceUpdate')
+    button.disabled = !!data.updating
+    button.querySelector('span').textContent = data.updating ? '更新中…' : data.priceFailed ? '重试更新' : '更新报价'
   }
 
   function render() {
     syncCatalog()
     frame(
       `<span class="ref-heading-meta" id="priceClock" role="status"></span>
-      <button id="priceUpdate" class="ref-small" data-act="ref:update" title="联网获取 Tarkov.dev 公开 PvE 报价">${icon('refresh-cw', 15)}更新报价</button>`,
+      <button id="priceUpdate" class="ref-small" data-act="ref:update" title="联网获取 Tarkov.dev 公开 PvE 报价">${icon('refresh-cw', 15)}<span>更新报价</span></button>`,
       `<div class="ref-toolbar">
         ${search('marketSearch', '搜索物品、中英文名或缩写', query)}
         ${select('marketGroup', '物品类别', [['', '全部类别'], ...groups.map((g) => [g, g])], group)}

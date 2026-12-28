@@ -10,6 +10,11 @@ test('小窗接收所有地图的有效目标点，前排固定任务不因其�
   assert.ok(quests.length > 200)
   const sent = sanitizeOverlayContext({ map: 'woods', quests })
   assert.deepEqual(sent.quests, quests.map(({ map, at }) => ({ map, at })))
+  const linked = tasks.flatMap(t => t.goals.flatMap(g => g.points.map(([map, x, z, alt]) => ({
+    map, at: [x, z], alt, taskId: t.id, goalId: g.id, title: t.name, info: g.name,
+  }))))
+  // JSON snapshots normalize the Customs Tigr objective's altitude from -0 to 0.
+  assert.deepEqual(sanitizeOverlayContext({ quests: linked }).quests, JSON.parse(JSON.stringify(linked)))
 })
 
 test('主窗、轮询与小窗共享最新序号，后到的旧请求和已切换的目录不能发布', async () => {

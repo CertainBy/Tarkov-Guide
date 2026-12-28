@@ -6,6 +6,7 @@ import prices from '../web/prices.json' with { type: 'json' }
 import { launchDesktopGuide } from './guide-fixture.mjs'
 
 const gpu = '57347ca924597744596b4e71'
+const gpuTrader = reference.traders[prices.prices[gpu].trader.id]
 const guide = await launchDesktopGuide({ width: 1280, height: 800 })
 const p = guide.page
 mkdirSync('.work', { recursive: true })
@@ -42,7 +43,7 @@ try {
   const detail = p.locator('#refDetail')
   assert.match(await detail.innerText(), /显示卡/)
   assert.match(await detail.innerText(), /Graphics card/i)
-  assert.match(await detail.innerText(), /Therapist/)
+  assert.ok((await detail.innerText()).includes(gpuTrader))
   assert.doesNotMatch(await detail.innerText(), /任务用途|藏身处升级|半导体危机/)
   assert.equal(await p.locator('#refList [data-id]').first().getAttribute('data-id'), gpu)
   await snap('gpu')
@@ -50,6 +51,7 @@ try {
 
   const sample = structuredClone(prices)
   const value = sample.prices[gpu]
+  value.trader = { id: '54cb57776803fa99248b456e', rub: 100980, amount: 100980, currency: 'RUB' }
   value.low = 300000
   value.scan = Date.now()
   const bolts = '57347c5b245977448d35f6e1'
@@ -78,10 +80,12 @@ try {
   assert.equal(await p.locator('#refList [data-id]').count(), 1)
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽150,000')
   await click('ref:update')
-  await p.getByText(/更新失败，保留本地报价/).waitFor()
+  await p.getByText(/更新失败，网络连接失败，请检查网络或代理后重试 · 保留本地报价/).waitFor()
+  assert.equal(await action('ref:update').innerText(), '重试更新')
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽150,000')
 
   value.scan = Date.now() - 86410000
+  sample.asOf += 60000
   const scannedAt = new Date(2026, 1, 3, 4, 5).getTime()
   sample.prices[bolts].scan = scannedAt
   sample.prices['59e690b686f7746c9f75e848'].scan = scannedAt
@@ -91,6 +95,7 @@ try {
   }, sample)
   await click('ref:update')
   await p.getByText(/已更新 · 最新扫描/).waitFor()
+  assert.equal(await action('ref:update').innerText(), '更新报价')
   assert.match(await detail.innerText(), /报价已过期/)
   assert.equal(await detail.locator('.estimate strong').innerText(), '₽50,490')
   await p.fill('#marketSearch', '螺栓')
@@ -112,7 +117,7 @@ try {
     globalThis.__tarkovTestHooks._delayed = false
     globalThis.__tarkovTestHooks._resolveDelayed?.()
   })
-  await p.getByText(/已更新 · 最新扫描/).waitFor()
+  await p.getByText(/已查询 · 最新扫描时间未变/).waitFor()
   assert.match(await detail.innerText(), /螺栓/)
   await p.waitForFunction(() => document.querySelector('#refDetail .ref-note')?.textContent.trim() === '暂无跳蚤报价')
 
@@ -259,7 +264,7 @@ try {
   await p.fill('#marketSearch', '显卡')
   await click('ref:pick:' + gpu)
   assert.match(await detail.innerText(), /Graphics card/i)
-  assert.match(await detail.innerText(), /Therapist/)
+  assert.ok((await detail.innerText()).includes(gpuTrader))
   await fits()
   await click('ref:list')
   assert.equal(await p.inputValue('#marketSearch'), '显卡')

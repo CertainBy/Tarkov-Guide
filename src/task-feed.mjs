@@ -56,7 +56,7 @@ export function taskFeed({ bundleTasks, bundleItems, cache, appVersion = '', map
     load()
     const sources = await Promise.all(catalogSources.map(async (key) => {
       const response = await request('https://json.tarkov.dev/pve/' + key, {
-        redirect: 'error', signal: AbortSignal.timeout(20000),
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000),
       })
       if (!response.ok) throw Error(`无法下载任务数据 · ${key}`)
       const json = await response.json()

@@ -4,6 +4,10 @@ import { join, resolve } from 'node:path'
 import { localStamp } from '../web/core.js'
 import { storyTasks } from '../web/story-tasks.js'
 import guides from '../web/task-guides/index.json' with { type: 'json' }
+import walkthroughs from '../web/task-walkthroughs.json' with { type: 'json' }
+import reference from '../web/reference.json' with { type: 'json' }
+import prices from '../web/prices.json' with { type: 'json' }
+import pkg from '../package.json' with { type: 'json' }
 import { launchDesktopGuide } from './guide-fixture.mjs'
 import { shotName } from './shot-name.mjs'
 
@@ -29,16 +33,19 @@ async function checkBuild(guide) {
   page.setDefaultTimeout(7000)
   const info = await electronApp.evaluate(({ app }) => ({
     packaged: app.isPackaged,
+    version: app.getVersion(),
     worker: globalThis.__tarkovDesktopApp.scannerThreaded(),
     dir: globalThis.__tarkovDesktopApp.getDataDir(),
   }))
   assert.equal(info.packaged, true)
+  assert.equal(info.version, pkg.version)
   assert.equal(info.dir, guide.dataDir)
   assert.equal(info.worker, true, '打包版未启动扫描线程')
   await page.locator('[data-act="market"]').first().click()
   await page.fill('#marketSearch', 'GPU')
   await page.locator('#refDetail').filter({ hasText: 'Graphics card' }).waitFor()
-  assert.match(await page.innerText('#refDetail'), /Therapist/)
+  const gpu = prices.prices['57347ca924597744596b4e71']
+  assert.ok((await page.innerText('#refDetail')).includes(reference.traders[gpu.trader.id]))
   await page.locator('[data-act="close"]').first().click()
 }
 
@@ -54,6 +61,8 @@ async function checkBundledTasks(page) {
   await click('close')
 
   // Compare with the source manifest so a stale or incomplete ASAR cannot pass.
+  const bundledText = await page.evaluate(async () => (await fetch('task-walkthroughs.json')).json())
+  assert.deepEqual(bundledText, walkthroughs)
   const expected = [...new Set(guides.entries.flatMap(e => e.images.map(i => i.src)).filter(Boolean))].sort()
   const actual = await page.evaluate(async () => {
     const index = await (await fetch('task-guides/index.json')).json()

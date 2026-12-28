@@ -4,6 +4,7 @@ import { recentShots } from './raid-shots.mjs'
 
 const numbers = (value, length) =>
   Array.isArray(value) && value.length === length && value.every(Number.isFinite)
+const catalogId = (value) => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value)
 
 export function overlayPrefs(prefs, hotkeys) {
   return {
@@ -73,11 +74,18 @@ export function sanitizeOverlayContext(snapshot) {
     clean.trail = source.trail.filter((p) => numbers(p?.at, 2) && Number.isFinite(p.time))
       .slice(-TRAIL_LIMIT).map(({ at, time }) => ({ at, time }))
   }
-  // The non-interactive overlay draws flags without task IDs, titles or player notes.
+  // Guide matching needs only catalog IDs and the 3D point, never URLs or player notes.
   if (Array.isArray(source.quests)) {
     clean.quests = source.quests.filter((p) => numbers(p?.at, 2) &&
       typeof p.map === 'string' && /^[a-z0-9-]{1,60}$/.test(p.map))
-      .map(({ map, at }) => ({ map, at }))
+      .map(({ map, at, title, info, taskId, goalId, alt }) => ({
+        map, at,
+        ...(catalogId(taskId) && catalogId(goalId) && {
+          taskId, goalId, ...(Number.isFinite(alt) && { alt }),
+        }),
+        ...(typeof title === 'string' && { title: title.slice(0, 128) }),
+        ...(typeof info === 'string' && { info: info.slice(0, 512) }),
+      }))
   }
   for (const key of ['layers', 'locate']) {
     if (!source[key] || typeof source[key] !== 'object' || Array.isArray(source[key])) continue

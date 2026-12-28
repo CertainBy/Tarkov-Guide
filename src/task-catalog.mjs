@@ -1,4 +1,5 @@
-import { isAllowedExternalUrl } from './protocol-assets.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { isAllowedExternalUrl } from '../web/external-url.js'
 import { canonicalTaskId } from '../web/core.js'
 
 export const catalogSources = ['tasks', 'tasks_zh', 'tasks_en', 'traders', 'traders_en', 'items_zh', 'items_en', 'maps']
@@ -39,7 +40,11 @@ function mapScope(task, areas, english) {
 
 const statuses = new Map([['complete', '已完成'], ['active', '进行中'], ['failed', '已失败']])
 const comparisons = new Map([['>=', '≥'], ['<=', '≤'], ['==', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['=', '=']])
-const conditionKinds = ['前置任务', '前置状态', '商人等级', '商人声望', '商人对话', '全局变量', '阵营', '解锁等待', '其他条件']
+// The same prefixes identify requirements in format-1 caches and new catalogs.
+const requirementPrefix = {
+  complete: '前置任务 · ', status: '前置状态 · ', level: '商人等级 · ', reputation: '商人声望 · ',
+  dialogue: '商人对话 · ', variable: '全局变量 · ', faction: '阵营 · ', delay: '解锁等待 · ', other: '其他条件 · ',
+}
 
 function compare({ compareMethod, value }) {
   if (!comparisons.has(compareMethod) || !Number.isFinite(value)) throw Error('任务解锁条件不完整')
@@ -59,30 +64,29 @@ function conditions(task, taskName, traderName) {
     const complete = r.status.length === 1 && r.status[0] === 'complete'
     if (complete) needs.push(canonicalTaskId(r.task))
     const states = r.status.map(s => statuses.get(s) ?? s).join('或')
-    requirements.push((complete ? '前置任务' : '前置状态') + ' · 「' + taskName(r.task) + '」' + states)
+    requirements.push((complete ? requirementPrefix.complete : requirementPrefix.status) + '「' + taskName(r.task) + '」' + states)
   }
   for (const r of task.traderRequirements ?? []) {
-    const label = r.requirementType === 'level' ? '商人等级' : r.requirementType === 'reputation' ? '商人声望' : null
-    if (!label || !text(r.trader)) throw Error('商人要求不完整')
-    requirements.push(label + ' · ' + traderName(r.trader) + ' ' + compare(r))
+    if (!['level', 'reputation'].includes(r.requirementType) || !text(r.trader)) throw Error('商人要求不完整')
+    requirements.push(requirementPrefix[r.requirementType] + traderName(r.trader) + ' ' + compare(r))
   }
   for (const r of task.otherRequirements ?? []) {
     if (r.type === 'dialogue') {
       if (!Array.isArray(r.traders) || !r.traders.length || !r.traders.every(text)) throw Error('商人对话条件不完整')
-      requirements.push('商人对话 · 与 ' + r.traders.map(traderName).join('、') + ' 交谈')
+      requirements.push(requirementPrefix.dialogue + '与 ' + r.traders.map(traderName).join('、') + ' 交谈')
     } else if (r.type === 'globalVariable') {
       if (!text(r.variableId)) throw Error('全局变量条件不完整')
-      requirements.push('全局变量 · ' + r.variableId + ' ' + compare(r) + '（具体含义请核对游戏）')
+      requirements.push(requirementPrefix.variable + r.variableId + ' ' + compare(r) + '（具体含义请核对游戏）')
     } else {
       if (!text(r.type)) throw Error('其他解锁条件不完整')
-      requirements.push('其他条件 · ' + r.type + '（请核对游戏）')
+      requirements.push(requirementPrefix.other + r.type + '（请核对游戏）')
     }
   }
-  if (['BEAR', 'USEC'].includes(task.factionName)) requirements.push('阵营 · ' + task.factionName)
+  if (['BEAR', 'USEC'].includes(task.factionName)) requirements.push(requirementPrefix.faction + task.factionName)
   const { availableDelaySecondsMin: min, availableDelaySecondsMax: max } = task
   if (min || max) {
     if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || max < min) throw Error('解锁等待时间不完整')
-    requirements.push('解锁等待 · ' + (min === max ? delay(min) : delay(min) + ' 至 ' + delay(max)))
+    requirements.push(requirementPrefix.delay + (min === max ? delay(min) : delay(min) + ' 至 ' + delay(max)))
   }
   return { needs, requirements }
 }
@@ -120,6 +124,33 @@ function sourceTables(rawSources) {
     tables[key] = table
   }
   return tables
+}
+
+// Small Business 3: the PvE snapshot assigns the checkpoint to the village
+// objective and vice versa. Leave revised zones or descriptions untouched.
+function correctWoodsCircles(goals) {
+  const village = goals.find(g => g.id === '666733e565831d5bafa18bbb')
+  const mill = goals.find(g => g.id === '666733e7430c8972d6a5f438')
+  if (!/河边村庄|river village/i.test(village?.name) || !/锯木厂|sawmill/i.test(mill?.name)) return
+  if (!isDeepStrictEqual(village.points, [['woods', 195.98, -7.24, 1]]) ||
+      !isDeepStrictEqual(mill.points, [['woods', -88.7, -717.61, 12.6]])) return
+  const checkpoint = village.points
+  village.points = mill.points
+  mill.points = checkpoint
+}
+
+// Work Smarter: exit777 also names an unrelated Labyrinth zone and
+// matches two overlapping triggers for the same Customs bunker.
+function correctCustomsExits(goals, areas) {
+  const [goal, optional] = goals
+  if (goals.length !== 2 || optional.points.length || goal.id !== '675c1cf4a757ddd00404f0a6' ||
+      !/海关|on Customs/.test(goal.name)) return
+  const boat = ['customs', -41.51, 122.67, -12.6]
+  const bunker = ['customs', 462.47, -112.25, -1.5]
+  const snapshot = [['the-labyrinth', 19.44, 0.5, 1.1], boat, ['customs', 463.18, -112.36, -1.5], bunker]
+  if (!isDeepStrictEqual(goal.points, snapshot)) return
+  goal.points = [boat, bunker]
+  areas.delete('the-labyrinth')
 }
 
 export function buildTaskCatalog(rawSources, { mapKeys, requireTitles = false }) {
@@ -176,6 +207,8 @@ export function buildTaskCatalog(rawSources, { mapKeys, requireTitles = false })
       }
       return goal
     })
+    if (id === '66631493312343839d032d22') correctWoodsCircles(goals)
+    if (id === '675c1cf4a757ddd00404f0a3') correctCustomsExits(goals, areas)
     const neededKeys = []
     for (const group of Array.isArray(t.neededKeys) ? t.neededKeys : []) {
       if (!Array.isArray(group?.keys)) continue
@@ -232,7 +265,8 @@ function coverage(tasks, items) {
     specific: tasks.filter(t => t.mapScope === 'specific').length,
     general: tasks.filter(t => t.mapScope === 'general').length,
     requirements: requirements.length,
-    ...Object.fromEntries(conditionKinds.map(kind => [kind, requirements.filter(r => r.startsWith(kind + ' · ')).length])),
+    ...Object.fromEntries(Object.values(requirementPrefix).map(prefix =>
+      [prefix.split(' · ')[0], requirements.filter(r => r.startsWith(prefix)).length])),
     dependentTasks: tasks.filter((task) => task.needs.length).length,
     prerequisites: tasks.reduce((n, task) => n + task.needs.length, 0),
     wikiLinks: tasks.filter((task) => task.wikiLink).length,

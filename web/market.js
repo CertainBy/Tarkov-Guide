@@ -1,10 +1,19 @@
 const positive = (v) => (Number.isFinite(v) && v > 0 ? v : null)
 
+export function priceUpdateLabel(result) {
+  if (result === 'reused') return '沿用一分钟内的查询结果'
+  if (result === 'sameScan') return '已查询 · 最新扫描时间未变'
+  return '已更新'
+}
+
 // Both the bundled snapshot and manual price updates use the same PvE fields.
 export function priceSnapshot({ items }) {
   const prices = {}
   let asOf = 0
   for (const item of Object.values(items)) {
+    if (!/^[a-z0-9]{24}$/.test(item.id) || Object.hasOwn(prices, item.id) || !Array.isArray(item.types)) {
+      throw Error('Invalid PvE item')
+    }
     let trader = null
     for (const offer of item.sellToTrader ?? []) {
       if (positive(offer.priceRUB) > (trader?.rub ?? 0))

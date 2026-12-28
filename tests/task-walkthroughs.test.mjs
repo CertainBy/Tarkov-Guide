@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { validateTaskWalkthroughs } from '../scripts/validate-task-walkthroughs.mjs'
 import { getTaskWalkthrough, normalizeTaskWalkthroughs } from '../web/task-walkthroughs.js'
@@ -42,4 +45,23 @@ test('validateTaskWalkthroughs accepts bundled web/task-walkthroughs.json with z
   assert.equal(result.ok, true, result.errors.slice(0, 10).join('\n'))
   assert.deepEqual(result.errors, [])
   assert.ok(result.count >= 430, `expected >= 430 walkthroughs, got ${result.count}`)
+})
+
+test('bundled task-walkthroughs steps have no literal numbered prefixes or unbalanced parentheses', () => {
+  const webRoot = fileURLToPath(new URL('../web/', import.meta.url))
+  const raw = JSON.parse(readFileSync(join(webRoot, 'task-walkthroughs.json'), 'utf8'))
+  const idx = normalizeTaskWalkthroughs(raw)
+  for (const [taskId, entry] of idx.byTaskId.entries()) {
+    for (const [i, step] of entry.steps.entries()) {
+      assert.equal(/^\s*\d+\s*[.)、]/.test(step), false, `${taskId}.steps[${i}] has redundant number prefix: ${step}`)
+    }
+    for (const [field, list] of [['equipment', entry.equipment], ['steps', entry.steps], ['warnings', entry.warnings]]) {
+      for (const [i, text] of list.entries()) {
+        const enDiff = (text.match(/\(/g) || []).length - (text.match(/\)/g) || []).length
+        const cnDiff = (text.match(/（/g) || []).length - (text.match(/）/g) || []).length
+        assert.equal(enDiff, 0, `${taskId}.${field}[${i}] has unbalanced ASCII parens: ${text}`)
+        assert.equal(cnDiff, 0, `${taskId}.${field}[${i}] has unbalanced CJK parens: ${text}`)
+      }
+    }
+  }
 })

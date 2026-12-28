@@ -69,7 +69,7 @@ test('本地 PvE 数据包包含全量中英文物品、交易商和带时间的
   }
 })
 
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { priceItems } from './price-data.mjs'
 import bundled from '../web/prices.json' with { type: 'json' }
 import { tmpdir } from 'node:os'
@@ -88,7 +88,11 @@ test('仅更新时访问固定的 PvE 地址，断网或重启后仍有上次的
   const feed = priceFeed({
     bundle,
     cache,
+    now: () => Date.parse(latest.lastScan),
     request: async (url, options) => {
+      assert.equal(options.cache, 'no-store')
+      assert.equal(options.redirect, 'error')
+      assert.ok(options.signal instanceof AbortSignal)
       calls.push([url, options.body])
       return Response.json({ data: { items: { [gpu.id]: latest } } })
     },
@@ -98,7 +102,7 @@ test('仅更新时访问固定的 PvE 地址，断网或重启后仍有上次的
   const [updated] = await Promise.all([feed.update(), feed.update()])
   assert.deepEqual(updated, snapshot(latest))
   assert.deepEqual(calls, [['https://json.tarkov.dev/pve/items', undefined]])
-  const offline = priceFeed({ bundle, cache, request: () => Promise.reject(Error('offline')) })
+  const offline = priceFeed({ bundle, cache, now: () => now + 7 * 86400000, request: () => Promise.reject(Error('offline')) })
   await assert.rejects(offline.update())
   assert.deepEqual(offline.current(), snapshot(latest))
   assert.deepEqual(priceFeed({ bundle, cache: join(dir, 'bad.json') }).current(), snapshot(gpu))
@@ -110,7 +114,7 @@ test('按注入时钟从成功时刻冷却 60 秒，强制更新跳过冷却，�
   const bundle = join(dir, 'bundle.json')
   const data = { items: { [gpu.id]: gpu } }
   writeFileSync(bundle, JSON.stringify(priceSnapshot(data)))
-  let time = 0
+  let time = now
   let calls = 0
   const feed = priceFeed({
     bundle, cache: join(dir, 'cache.json'), now: () => time,
@@ -120,7 +124,7 @@ test('按注入时钟从成功时刻冷却 60 秒，强制更新跳过冷却，�
     },
   })
   await feed.update()
-  time = 59999
+  time += 59999
   await feed.update()
   assert.equal(calls, 1)
   const forced = feed.update({ force: true })
@@ -135,6 +139,9 @@ test('按注入时钟从成功时刻冷却 60 秒，强制更新跳过冷却，�
   await assert.rejects(feed.update({ force: true }), /offline/)
   await feed.update()
   assert.equal(calls, 6)
+  time -= 5000
+  await feed.update()
+  assert.equal(calls, 7)
 })
 
 test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地值', async (t) => {
@@ -144,11 +151,12 @@ test('不让旧快照、缺失对应物品或异常报价的响应覆盖本地�
     cache = join(dir, 'cache.json')
   const original = priceSnapshot({ items: { [gpu.id]: gpu } })
   writeFileSync(bundle, JSON.stringify(original))
-  for (const changes of [{ lastScan: '2025-01-01' }, { id: 'other' }, { types: null }]) {
+  for (const changes of [{ lastScan: '2025-01-01' }, { id: '1'.repeat(24) }, { types: null }]) {
     const item = { ...gpu, lastScan: '2026-12-19T13:10Z', ...changes }
     const feed = priceFeed({
       bundle,
       cache,
+      now: () => now + 600000,
       request: async () => Response.json({ data: { items: { [item.id]: item } } }),
     })
     await assert.rejects(feed.update())
@@ -161,7 +169,10 @@ test('保留物品编号但跳蚤价、商人报价、可交易范围或扫描�
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const cache = join(dir, 'prices.json')
   let items = priceItems(600000, bundled.asOf + 100)
-  const options = { bundle: 'web/prices.json', cache, request: async () => Response.json({ data: { items } }) }
+  const options = {
+    bundle: 'web/prices.json', cache, now: () => bundled.asOf + 1000,
+    request: async () => Response.json({ data: { items } }),
+  }
   const feed = priceFeed(options)
   const good = await feed.update()
   const disk = readFileSync(cache)
@@ -170,6 +181,7 @@ test('保留物品编号但跳蚤价、商人报价、可交易范围或扫描�
     { lastLowPrice: null },
     { sellToTrader: [] },
     { lastScan: null },
+    { lastScan: new Date(bundled.asOf - 86400000).toISOString() },
     { types: ['noFlea'] },
     { types: [] },
   ]) {
@@ -195,6 +207,52 @@ test('保留物品编号但跳蚤价、商人报价、可交易范围或扫描�
   assert.equal(next.prices[items[0].id].trader, null)
   assert.equal(next.prices[items[1].id].blocked, true)
   assert.equal(priceFeed(options).current().asOf, next.asOf)
+})
+
+test('上游过期、时间超前、响应残缺或写盘失败时保留缓存，可立即重试并离线重启', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'price-recovery-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cache = join(dir, 'cache.json')
+  const bundle = join(dir, 'bundle.json')
+  writeFileSync(bundle, JSON.stringify(priceSnapshot({ items: [gpu] })))
+  let time = now
+  const data = (scan, low = 410000) => ({
+    items: [{ ...gpu, lastScan: new Date(scan).toISOString(), lastLowPrice: low }],
+  })
+  let response = Response.json({ data: data(time) })
+  const options = { bundle, cache, now: () => time, request: async () => response }
+  const feed = priceFeed(options)
+  const good = await feed.update()
+  const bytes = readFileSync(cache)
+  time += 2 * 86400000
+  for (const [bad, reason] of [
+    [Response.json({ data: data(time - 86400000) }), /Expired/],
+    [Response.json({ data: data(time + 3600000) }), /Future/],
+    [Response.json({ data: data(now - 1) }), /Older/],
+    [Response.json({ data: data(time), errors: [{ message: 'partial' }] }), /Invalid/],
+    [Response.json({ data: { items: [gpu, gpu] } }), /Invalid/],
+    [new Response('<html>'), /Invalid/],
+    [new Response(null, { status: 503 }), /HTTP 503/],
+  ]) {
+    response = bad
+    await assert.rejects(feed.update(), reason)
+    assert.equal(feed.current(), good)
+    assert.deepEqual(readFileSync(cache), bytes)
+    assert.deepEqual(priceFeed(options).current(), good)
+  }
+  mkdirSync(cache + '.part')
+  response = Response.json({ data: data(time) })
+  await assert.rejects(feed.update(), /Cannot save/)
+  assert.equal(feed.current(), good)
+  assert.deepEqual(readFileSync(cache), bytes)
+  rmSync(cache + '.part', { recursive: true })
+  response = Response.json({ data: data(time, 420000) })
+  const recovered = await feed.update()
+  assert.equal(recovered.prices[gpu.id].low, 420000)
+  assert.equal(recovered.prices[gpu.id].scan, time)
+  time += 3 * 86400000
+  assert.deepEqual(priceFeed(options).current(), recovered)
+  assert.equal(quote(gpu, recovered.prices[gpu.id], time).stale, true)
 })
 
 test('每格金额和估价依据一致，跳蚤价缺失、过期或低于回收价时注明实际来源', () => {

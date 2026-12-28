@@ -48,6 +48,7 @@ export async function checkForUpdate({ currentVersion, repo = 'CertainBy/Tarkov-
   try {
     const response = await request('https://api.github.com/repos/' + repo + '/releases/latest', {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Tarkov-Guide' },
+      cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
     })

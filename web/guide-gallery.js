@@ -1,4 +1,5 @@
 import { deriveGuideImageUrl, guideImageFallbackUrl, collectTaskDetailGuides, matchTaskGuide, normalizeTaskGuidesIndex } from './task-guides.js'
+import { isAllowedExternalUrl } from './external-url.js'
 
 export function createGuideGallery({ $, esc, icon, btn, task, lightbox, isOnlineGuidesEnabled }) {
   let taskGuides = normalizeTaskGuidesIndex()
@@ -17,13 +18,12 @@ export function createGuideGallery({ $, esc, icon, btn, task, lightbox, isOnline
 
   function wikiButton(t, label) {
     const url = t?.wikiLink
-    if (typeof url !== 'string' || !/^https:\/\/[^/?#\\\s]+/i.test(url) || /[\\\s]/.test(url) || !URL.canParse(url)) return ''
-    const parsed = new URL(url)
-    if (parsed.username || parsed.password) return ''
+    if (!isAllowedExternalUrl(url)) return ''
     return btn('ext', icon('external-link', 14) + label, 'textlink', '', ' data-url="' + esc(url) + '"')
   }
   function guideImageMarkup(image, alt, { variant = 'thumb', lazy = true, wikiUrl = '', actions = true } = {}) {
     const primaryUrl = deriveGuideImageUrl(image, { variant, onlineEnabled: isOnlineGuidesEnabled() })
+    if (!isAllowedExternalUrl(wikiUrl)) wikiUrl = ''
     const fallbackUrl = guideImageFallbackUrl(image, { onlineEnabled: isOnlineGuidesEnabled() })
     return `<div class="guide-media is-loading"><span class="guide-skeleton" aria-hidden="true">加载中…</span><img class="guide-image" src="${esc(primaryUrl)}" data-primary-url="${esc(primaryUrl)}" data-fallback-url="${esc(fallbackUrl)}" alt="${esc(image.caption || alt)}" decoding="async" referrerpolicy="no-referrer" ${lazy ? 'loading="lazy"' : ''}><div class="guide-error-box" hidden><span class="guide-unavailable">图片加载失败</span>${actions ? '<div class="guide-error-actions"><button type="button" class="guide-retry-btn" data-act="retry-guide-img">重试</button>' + (wikiUrl ? '<button type="button" class="guide-wiki-btn" data-act="ext" data-url="' + esc(wikiUrl) + '">查看 Wiki</button>' : '') + '</div>' : ''}</div></div>`
   }

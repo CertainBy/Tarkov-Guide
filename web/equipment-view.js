@@ -166,7 +166,7 @@ export function equipmentView(ui, options = {}) {
   function render() {
     const tabs = plates
       ? '<span class="ref-heading-meta">' + esc(label) + ' · 兼容插板</span>'
-      : `<span class="ref-tabs">${b('ammo', '弹药', !isArmor ? 'active' : '')}${b('armor', '护甲', isArmor ? 'active' : '')}</span>`
+      : `<span class="ref-tabs" role="group" aria-label="装备类型">${ui.btn('ref:ammo', '弹药', !isArmor ? 'active' : '', '', ' aria-pressed="' + !isArmor + '"')}${ui.btn('ref:armor', '护甲', isArmor ? 'active' : '', '', ' aria-pressed="' + isArmor + '"')}</span>`
     const columns = isArmor
       ? ['护具', '资料等级', '总耐久', '材质', '板槽']
       : ['弹药', '穿透', '伤害 × 丸数', '护甲伤害', '初速 m/s']

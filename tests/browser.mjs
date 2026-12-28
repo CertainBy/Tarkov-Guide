@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { locations } from '../web/landmarks.js'
 import maps from '../web/maps.json' with { type: 'json' }
+import pkg from '../package.json' with { type: 'json' }
 import { launchDesktopGuide } from './guide-fixture.mjs'
 
 mkdirSync('.work', { recursive: true })
@@ -227,23 +228,23 @@ try {
 
   await click('settings')
   assert.equal(await p.locator('#dataDirPath').innerText(), guide.dataDir)
-  assert.match(await p.locator('#appVersion').innerText(), /0\.1\.0/)
+  assert.ok((await p.locator('#appVersion').innerText()).includes(pkg.version))
   assert.equal(await p.locator('.update-row', { has: p.locator('#appVersion') }).locator('strong').innerText(), 'Tarkov-Guide')
   await guide.setHook(() => {
     globalThis.__tarkovTestHooks.checkUpdate = async () => ({
       status: 'update-available',
-      version: '0.2.0',
-      url: 'https://github.com/CertainBy/Tarkov-Guide/releases/tag/v0.2.0',
+      version: '0.3.0',
+      url: 'https://github.com/CertainBy/Tarkov-Guide/releases/tag/v0.3.0',
       error: '',
     })
     globalThis.__tarkovTestHooks.openedUrls = []
     globalThis.__tarkovTestHooks.openExternal = (u) => globalThis.__tarkovTestHooks.openedUrls.push(u)
   })
   await click('check-update')
-  await p.locator('#updateStatus').filter({ hasText: 'v0.2.0' }).waitFor()
+  await p.locator('#updateStatus').filter({ hasText: 'v0.3.0' }).waitFor()
   await p.locator('#updateStatus [data-act="ext"]').click()
   const openedUrls = await guide.setHook(() => globalThis.__tarkovTestHooks.openedUrls)
-  assert.deepEqual(openedUrls, ['https://github.com/CertainBy/Tarkov-Guide/releases/tag/v0.2.0'])
+  assert.deepEqual(openedUrls, ['https://github.com/CertainBy/Tarkov-Guide/releases/tag/v0.3.0'])
 
   // Hotkey conflict warning, closeToTray hiding behavior, and visibility toggle
   await guide.setHook(() => {
@@ -344,6 +345,10 @@ try {
   // License reader in-app modal
   await click('settings')
   await p.locator('#dialog [data-act="credits"]').click()
+  assert.match(await p.innerText('#inside'), /免责声明/)
+  for (const url of ['https://escapefromtarkov.fandom.com/', 'https://tarkov.dev/maps']) {
+    assert.equal(await p.locator('#dialog [data-act="ext"][data-url="' + url + '"]').count(), 1)
+  }
   await click('license:lucide.txt')
   assert.match(await p.locator('.license-text').innerText(), /ISC License|MIT License|Lucide/i)
   await p.locator('#dialog [data-act="credits"]').click()

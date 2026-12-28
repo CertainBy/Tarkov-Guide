@@ -76,6 +76,7 @@ async function verifyPrices() {
     assert.equal(read(g.windowFile).priceAutoRefresh, false)
     await respond(null)
     await p.locator('#settingsPriceStatus.red').filter({ hasText: '网络连接失败' }).waitFor()
+    assert.equal(await p.innerText('#settingsPriceUpdate'), '重试更新')
     assert.ok((await p.innerText('#settingsPriceStatus')).includes(await localTime(p, nextScan)))
     const failed = await status()
     assert.equal(failed.asOf, nextScan)
@@ -100,6 +101,11 @@ async function verifyPrices() {
     assert.equal(await calls(), 4)
     await respond(800000, nextScan + 60000)
     await p.locator('#settingsPriceStatus.green').waitFor()
+    await click(p, 'update-prices-settings')
+    await p.locator('#settingsPriceStatus').filter({ hasText: '沿用一分钟内的查询结果' }).waitFor()
+    assert.deepEqual(await g.setHook(() => globalThis.__tarkovTestHooks.calls), Array(4).fill({
+      url: 'https://json.tarkov.dev/pve/items', cache: 'no-store', redirect: 'error',
+    }))
     await click(p, toggle)
     await p.locator('[data-act="pref:priceAutoRefresh"].on').waitFor()
     assert.equal(read(g.windowFile).priceAutoRefresh, true)
@@ -116,6 +122,12 @@ async function verifyPrices() {
       await fresh.page.locator('[data-act="pref:priceAutoRefresh"]:not(.on)').waitFor()
       assert.equal(await fresh.setHook(() => globalThis.__tarkovTestHooks.calls.length), 0)
       assert.equal((await fresh.page.evaluate(() => window.tarkovGuide.getPriceStatus())).asOf, nextScan + 60000)
+      await click(fresh.page, 'close')
+      await click(fresh.page, 'market')
+      await fresh.page.fill('#marketSearch', 'GPU')
+      assert.equal(await fresh.page.innerText('#refDetail .estimate strong'), '₽400,000')
+      assert.ok((await fresh.page.innerText('#refDetail .ref-note')).includes(await localTime(fresh.page, nextScan + 60000)))
+      assert.equal(await fresh.setHook(() => globalThis.__tarkovTestHooks.calls.length), 0)
       assert.deepEqual(fresh.pageErrors, [])
     } finally {
       await fresh.close()

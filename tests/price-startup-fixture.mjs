@@ -5,8 +5,8 @@ const hooks = globalThis.__tarkovTestHooks = {
   calls: [],
   time: Date.now(),
   priceNow: () => hooks.time,
-  fetchPrices(url) {
-    hooks.calls.push(url)
+  fetchPrices(url, { cache, redirect }) {
+    hooks.calls.push({ url, cache, redirect })
     return new Promise((resolve, reject) => {
       hooks.respond = (price, scan) => {
         delete hooks.respond

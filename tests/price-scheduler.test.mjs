@@ -144,7 +144,7 @@ test('首次与后续失败保留扫描时间和上次成功记录，错误不�
   s.start()
   await s.fire()
   assert.deepEqual(s.getStatus(), {
-    enabled: true, updating: false, lastTrigger: 'startup', lastError: '网络连接失败',
+    enabled: true, updating: false, lastTrigger: 'startup', lastResult: '', lastError: '网络连接失败，请检查网络或代理后重试',
     asOf: 99, lastSuccessAt: null, lastAttemptAt: 1000, nextRefreshAt: 1000 + interval,
   })
   s.advance(interval)
@@ -154,7 +154,7 @@ test('首次与后续失败保留扫描时间和上次成功记录，错误不�
   await s.fire()
   assert.equal(s.events.at(-1).prices, null)
   assert.deepEqual(s.getStatus(), {
-    enabled: true, updating: false, lastTrigger: 'timer', lastError: '报价数据不完整或已过期',
+    enabled: true, updating: false, lastTrigger: 'timer', lastResult: '', lastError: '报价数据不完整或已过期，请稍后重试',
     asOf: 123, lastSuccessAt: 1000 + interval, lastAttemptAt: 1000 + 2 * interval,
     nextRefreshAt: 1000 + 3 * interval,
   })
@@ -165,11 +165,35 @@ test('首次与后续失败保留扫描时间和上次成功记录，错误不�
 
 test('报价错误区分网络、超时、服务与数据异常，其他错误保留原因', () => {
   for (const [err, expected] of [
-    ['Error: PvE data unavailable', 'PvE 报价服务暂不可用'],
-    [Error('Stale or incomplete PvE prices'), '报价数据不完整或已过期'],
-    [Error('net::ERR_INTERNET_DISCONNECTED'), '网络连接失败'],
-    [{ name: 'TimeoutError' }, '请求超时'], [Error('ETIMEDOUT'), '请求超时'],
-    [new DOMException('cancelled', 'AbortError'), '请求超时'],
-    [null, '网络连接失败'], [{ message: 123 }, '网络连接失败'], [' Error: disk full ', 'disk full'],
+    ['Error: PvE data unavailable', 'PvE 报价服务暂不可用，请稍后重试'],
+    [Error('Stale or incomplete PvE prices'), '报价数据不完整或已过期，请稍后重试'],
+    [Error('net::ERR_INTERNET_DISCONNECTED'), '网络连接失败，请检查网络或代理后重试'],
+    [Error('net::ERR_NAME_NOT_RESOLVED'), '无法解析 json.tarkov.dev，请检查 DNS 后重试'],
+    [Error('PvE data unavailable (HTTP 429)'), '请求过于频繁（HTTP 429），请稍后重试'],
+    [Error('PvE data unavailable (HTTP 503)'), 'PvE 报价服务暂不可用（HTTP 503），请稍后重试'],
+    [Error('Expired PvE scan'), '上游报价已超过 24 小时，请稍后重试'],
+    [Error('incomplete PvE prices'), '返回的报价不完整，请稍后重试'],
+    [Error('Cannot save PvE prices', { cause: { code: 'ENOSPC' } }), '磁盘空间不足，请清理后重试'],
+    [{ name: 'TimeoutError' }, '请求超时，请检查网络后重试'], [Error('ETIMEDOUT'), '请求超时，请检查网络后重试'],
+    [new DOMException('cancelled', 'AbortError'), '请求超时，请检查网络后重试'],
+    [null, '网络连接失败，请检查网络或代理后重试'], [{ message: 123 }, '网络连接失败，请检查网络或代理后重试'], [' Error: disk full ', 'disk full'],
   ]) assert.equal(formatPriceError(err), expected)
+})
+
+test('自动刷新后手动查询仍联网，复用结果时不改成功时间或顺延自动刷新', async () => {
+  const s = fixture()
+  s.start()
+  await s.fire()
+  assert.equal(s.getStatus().lastResult, 'updated')
+  s.advance(2000)
+  await s.refresh()
+  assert.deepEqual(s.calls.at(-1), { reason: 'manual', force: true })
+  const checked = s.getStatus()
+  assert.equal(checked.lastResult, 'sameScan')
+  s.advance(3000)
+  await s.refresh()
+  assert.deepEqual(s.calls.at(-1), { reason: 'manual', force: false })
+  assert.equal(s.getStatus().lastResult, 'reused')
+  assert.equal(s.getStatus().lastSuccessAt, checked.lastSuccessAt)
+  assert.equal(s.getStatus().nextRefreshAt, checked.nextRefreshAt)
 })

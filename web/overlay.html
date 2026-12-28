@@ -93,11 +93,16 @@
         <button type="button" class="ov-btn" data-ov="zoom-out" title="缩小" aria-label="缩小"></button>
       </div>
       <div class="ov-hud-bottom">
+        <div class="ov-size" aria-label="调整窗口大小" role="group">
+          <button type="button" class="ov-btn" data-ov="smaller" title="缩小窗口" aria-label="缩小窗口"></button>
+          <button type="button" class="ov-btn" data-ov="larger" title="放大窗口" aria-label="放大窗口"></button>
+        </div>
         <output id="ovCoords" class="ov-coords" hidden></output>
         <span id="scale" class="ov-scale"></span>
       </div>
       <div id="ovLockBanner" class="ov-lock-banner" role="status" hidden></div>
     </main>
+    <div id="ovEdges" aria-hidden="true"></div>
     <script src="overlay.js" type="module"></script>
   </body>
 </html>

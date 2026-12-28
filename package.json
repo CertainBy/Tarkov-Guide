@@ -1,6 +1,6 @@
 {
   "name": "tarkov-guide",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "CertainBy",
   "description": "《逃离塔科夫》PvE 中文离线副屏桌面工具，内置战术地图、任务追踪、物品估价与装备对照。",
   "private": true,
@@ -12,15 +12,17 @@
     "test": "node scripts/test.mjs all",
     "test:node": "node scripts/test.mjs node",
     "test:scripts": "node scripts/test.mjs scripts",
-    "test:browser": "node tests/browser.mjs && node tests/reference-browser.mjs && node tests/price-icons-browser.mjs && node tests/folder-browser.mjs && node tests/sync-browser.mjs && node tests/task-book-browser.mjs && node tests/task-guides-browser.mjs && node tests/task-walkthroughs-browser.mjs && node tests/overlay-browser.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/quick-start-browser.mjs && node tests/reference-browser.mjs && node tests/price-icons-browser.mjs && node tests/folder-browser.mjs && node tests/sync-browser.mjs && node tests/task-book-browser.mjs && node tests/task-guides-browser.mjs && node tests/task-walkthroughs-browser.mjs && node tests/overlay-browser.mjs",
+    "test:prices:live": "node tests/price-live-browser.mjs",
     "test:e2e": "npm run test:browser",
     "test:packaged": "node tests/packaged-browser.mjs",
     "bench:sync": "node tests/benchmark-sync.mjs",
     "guide:import": "python scripts/import-task-guide.py",
     "guide:validate": "node scripts/validate-task-guides.mjs",
     "walkthrough:validate": "node scripts/validate-task-walkthroughs.mjs",
-    "pack": "npm run guide:validate && electron-builder --win --x64 --dir",
-    "dist": "npm run guide:validate && electron-builder --win --x64"
+    "validate:content": "npm run guide:validate && npm run walkthrough:validate",
+    "pack": "npm run validate:content && electron-builder --win --x64 --dir",
+    "dist": "npm run validate:content && electron-builder --win --x64"
   },
   "engines": {
     "node": ">=22.12"

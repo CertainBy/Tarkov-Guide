@@ -32,7 +32,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const appRoot = join(__dirname, '..')
 const webRoot = join(appRoot, 'web')
 const pkg = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8'))
-const APP_VERSION = pkg.version || '0.1.0'
+const APP_VERSION = pkg.version
 const TEST_MODE = process.env.TARKOV_GUIDE_TEST_MODE === '1'
 const ALLOW_MULTI_INSTANCE = process.env.TARKOV_GUIDE_ALLOW_MULTI_INSTANCE === '1'
 

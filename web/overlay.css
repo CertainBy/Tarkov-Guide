@@ -63,7 +63,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 6px 0 10px;
+  padding: 0 10px;
   background: linear-gradient(180deg, #182226f5 0%, var(--ov-bar) 100%);
   border-bottom: 1px solid var(--ov-line);
   user-select: none;
@@ -308,6 +308,19 @@ body {
   box-shadow: 0 2px 5px #02070588;
 }
 
+.overlay-body:not(.is-locked) button.marker {
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button.marker:is(:hover, :focus-visible) {
+  outline: 2px solid var(--ov-ink);
+  outline-offset: 2px;
+  z-index: 9;
+}
+
 .marker.label {
   transform: translate(-50%, -50%) scale(var(--label-scale, 1));
   font-size: 11px;
@@ -485,16 +498,17 @@ body {
 
 .ov-compass span {
   position: absolute;
-  top: -12px;
+  top: -14px;
   font: 700 10px Arial;
   color: #e8ebe5;
+  text-shadow: 0 1px 2px #000;
   transform: rotate(calc(-1 * var(--angle, 0deg)));
 }
 
 .ov-zoom {
   position: absolute;
   right: 10px;
-  bottom: 28px;
+  bottom: 32px;
   z-index: 4;
   display: grid;
   background: var(--ov-surface);
@@ -524,9 +538,9 @@ body {
 
 .ov-hud-bottom {
   position: absolute;
-  left: 8px;
-  right: 10px;
-  bottom: 6px;
+  left: 10px;
+  right: 28px;
+  bottom: 10px;
   z-index: 4;
   display: flex;
   align-items: flex-end;
@@ -546,7 +560,7 @@ body {
   font: 600 11px/1.35 Consolas, monospace;
   font-variant-numeric: tabular-nums;
   box-shadow: var(--ov-shadow);
-  max-width: calc(100% - 82px);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -555,8 +569,8 @@ body {
 .ov-scale {
   margin-left: auto;
   font: 10.5px Arial;
-  color: #a9b8b3;
-  text-shadow: 0 1px 2px #000;
+  color: #c2d0cb;
+  text-shadow: 0 1px 3px #000, 0 0 6px #000;
   white-space: nowrap;
 }
 
@@ -600,7 +614,56 @@ body {
   }
 }
 
-@media (max-width: 340px) {
+.ov-size {
+  display: flex;
+  border: 1px solid var(--ov-line-strong);
+  border-radius: 5px;
+  background: var(--ov-surface);
+  box-shadow: var(--ov-shadow);
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.ov-size .ov-btn {
+  color: var(--ov-gold);
+  border: none;
+  border-radius: 0;
+}
+.ov-size .ov-btn + .ov-btn {
+  border-left: 1px solid var(--ov-line);
+}
+.is-locked :is(.ov-size, #ovEdges) { display: none; }
+
+#ovEdges > div {
+  position: fixed;
+  z-index: 10;
+  touch-action: none;
+  user-select: none;
+}
+
+[data-edge="n"], [data-edge="s"] { left: 0; right: 0; height: 5px; }
+[data-edge="w"], [data-edge="e"] { top: 0; bottom: 0; width: 5px; }
+[data-edge*="w"] { left: 0; }
+[data-edge*="e"] { right: 0; }
+[data-edge*="n"] { top: 0; }
+[data-edge*="s"] { bottom: 0; }
+
+#ovEdges .corner { width: 9px; height: 9px; }
+#ovEdges [data-edge="se"] {
+  width: 22px;
+  height: 22px;
+}
+#ovEdges [data-edge="se"]::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, #f3c65ed9 3px 4.5px);
+  clip-path: polygon(100% 15%, 100% 100%, 15% 100%);
+  pointer-events: none;
+}
+#ovEdges > div:hover { background-color: var(--ov-gold-soft); }
+
+@media (max-width: 410px) {
   .ov-opacity input {
     width: 36px;
   }
@@ -609,9 +672,68 @@ body {
   }
 }
 
+@media (max-width: 340px) {
+  .ov-lock-banner {
+    left: 10px;
+    transform: none;
+    max-width: calc(100% - 62px);
+    padding: 3px 8px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .ov-lock-banner span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .overlay-body:not(.is-locked) .ov-coords {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    max-width: calc(100% - 18px);
+  }
+  .overlay-body.is-locked .ov-hud-bottom {
+    right: 10px;
+  }
+  .overlay-body.is-locked .ov-coords {
+    max-width: calc(100% - 76px);
+  }
+}
+
 @media (max-width: 320px) {
   #ovFloorBtn span,
+  .overlay-dot,
   .ov-opacity output {
     display: none;
+  }
+  .overlay-bar {
+    gap: 4px;
+    padding: 0 10px 0 9px;
+  }
+  #overlayMapName {
+    font-size: 12px;
+    letter-spacing: 0.1px;
+  }
+  .overlay-controls {
+    gap: 2px;
+  }
+  .ov-btn {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 3px;
+  }
+  .ov-opacity {
+    height: 24px;
+    padding: 0 4px;
+  }
+  .ov-opacity input {
+    width: 30px;
+  }
+  .ov-zoom .ov-btn {
+    width: 26px;
+    height: 26px;
+  }
+  .ov-size .ov-btn {
+    min-width: 24px;
+    height: 24px;
   }
 }

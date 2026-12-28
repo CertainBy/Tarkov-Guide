@@ -236,6 +236,7 @@ export function createMapCanvas({
   esc,
   compact = false,
   interactiveMarkers = true,
+  onPaint = null,
   matchGuide = null,
   onViewportChange = null,
   ignorePointerSelector = 'button,#bubble',
@@ -440,8 +441,9 @@ export function createMapCanvas({
         cls += ' has-guide'
         attrs += ' data-has-guide="1"'
       }
-      const tag = interactiveMarkers ? 'button' : 'span'
-      const extraInteractive = interactiveMarkers ? ' data-mark="' + id + '"' : ' aria-hidden="true"'
+      const clickable = typeof interactiveMarkers === 'function' ? interactiveMarkers(action) : interactiveMarkers
+      const tag = clickable ? 'button' : 'span'
+      const extraInteractive = clickable ? ' data-mark="' + id + '"' : ' aria-hidden="true"'
       marks.push({
         at,
         quest,
@@ -461,7 +463,7 @@ export function createMapCanvas({
           '"' +
           extraInteractive +
           attrs +
-          (interactiveMarkers ? ' title="' + esc(title) + '" aria-label="' + esc(title) + '"' : '') +
+          (clickable ? ' title="' + esc(title) + '" aria-label="' + esc(title) + '"' : '') +
           '>' +
           body +
           '</' +
@@ -676,6 +678,7 @@ export function createMapCanvas({
     }
 
     markersEl.innerHTML = marks.map((o) => o.html).join('')
+    onPaint?.()
     if (scaleEl) {
       const maxBar = compact ? 72 : 100
       const scale = SCALE_STEPS.filter((n) => s * n < maxBar).at(-1) || 1
@@ -683,15 +686,32 @@ export function createMapCanvas({
     }
   }
 
-  function fit(nextSnapshot) {
-    view = computeFitView({
+  function fittedView() {
+    return computeFitView({
       region,
       key,
       width: container.clientWidth,
       height: container.clientHeight,
       compact,
     })
+  }
+
+  function fit(nextSnapshot) {
+    view = fittedView()
     paint(nextSnapshot)
+  }
+
+  // Keep the same world point centered and the same zoom relative to fit.
+  function resize(previousWidth, previousHeight) {
+    if (!view || !previousWidth || !previousHeight) return fit()
+    const { initial } = fittedView()
+    const scale = initial / view.initial
+    view = {
+      initial, s: view.s * scale,
+      x: container.clientWidth / 2 + (view.x - previousWidth / 2) * scale,
+      y: container.clientHeight / 2 + (view.y - previousHeight / 2) * scale,
+    }
+    paint()
   }
 
   function zoom(rate, cx = container.clientWidth / 2, cy = container.clientHeight / 2) {
@@ -786,6 +806,7 @@ export function createMapCanvas({
     drawBase,
     drawContours: renderContours,
     fit,
+    resize,
     zoom,
     center,
     paint,

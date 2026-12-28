@@ -99,6 +99,8 @@ dialog.reference {
 .ref-toolbar .square {
   width: 38px;
   height: 38px;
+  background: var(--card);
+  border: 1px solid #394346;
 }
 .ref-split {
   display: grid;
@@ -286,6 +288,9 @@ dialog.reference {
 }
 .reference .ref-list-back {
   display: none;
+  background: var(--card);
+  border: 1px solid #394346;
+  color: var(--ink);
 }
 .reference button:focus-visible {
   outline-offset: -2px;
@@ -342,7 +347,7 @@ dialog.reference {
     display: flex;
   }
   .ref-heading-meta {
-    font-size: 11px;
+    font-size: 12px;
   }
   .ref-toolbar select {
     max-width: 125px;
@@ -353,8 +358,8 @@ dialog.reference {
     --padding: 12px;
   }
   .reference .modalhead {
-    padding: 8px var(--padding);
-    gap: 5px;
+    padding: 9px var(--padding);
+    gap: 8px;
   }
   .reference .modalhead h2 {
     gap: 6px;
@@ -411,9 +416,9 @@ dialog.reference {
     display: none;
   }
   .ref-foot {
-    font-size: 11px;
+    font-size: 12px;
     gap: 6px;
-    padding: 7px var(--padding);
+    padding: 8px var(--padding);
   }
   .ref-tabs button {
     padding: 6px 9px;

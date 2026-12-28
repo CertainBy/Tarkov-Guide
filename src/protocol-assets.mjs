@@ -96,12 +96,7 @@ export async function taskGuideResponse({ overridePath, bundlePath, mimeType }) 
   return new Response(null, { status: 404, headers })
 }
 
-export function isAllowedExternalUrl(urlString) {
-  if (typeof urlString !== 'string' || !/^https:\/\/[^/?#\\\s]+/i.test(urlString)) return false
-  if (/[\0-\x1f\x7f-\x9f\\]/.test(urlString) || !URL.canParse(urlString)) return false
-  const url = new URL(urlString)
-  return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password
-}
+export { isAllowedExternalUrl } from '../web/external-url.js'
 
 export function isTrustedRendererUrl(urlString) {
   return !!guideUrl(urlString)
@@ -111,6 +106,7 @@ export function resolveRendererRole(urlString) {
   const url = guideUrl(urlString)
   if (!url) return null
   if (url.pathname === '/overlay.html') return 'overlay'
+  if (urlString === 'app://guide/overlay-detail.html') return 'overlay-detail'
   if (url.pathname === '/' || url.pathname === '/index.html') return 'main'
   return null
 }

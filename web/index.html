@@ -44,7 +44,25 @@
       <aside>
         <button class="hero" id="area" data-act="maps"></button>
         <div id="tabs"></div>
-        <div class="scroll" id="panel"></div>
+        <div class="scroll" id="panel">
+          <section id="quickStart" aria-label="新手引导" hidden>
+            <div class="quick-head">
+              <strong>新手引导</strong>
+              <button type="button" data-act="intro:skip">跳过</button>
+            </div>
+            <div class="segment" role="group" aria-label="选择介绍">
+              <button type="button" data-act="intro:maps">地图</button>
+              <button type="button" data-act="intro:position">定位</button>
+              <button type="button" data-act="intro:tasks">任务</button>
+            </div>
+            <p id="quickTip" aria-live="polite"></p>
+            <div class="quick-actions">
+              <button type="button" data-act="intro:try" class="textlink"></button>
+              <button type="button" data-act="intro:done">完成</button>
+            </div>
+          </section>
+          <div id="panelContent"></div>
+        </div>
         <div id="action"></div>
       </aside>
       <section id="map" aria-label="战术地图">

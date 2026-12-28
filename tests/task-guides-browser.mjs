@@ -168,6 +168,7 @@ async function verifyOfflineFixtureFlow() {
     assert.equal(await oilMarkers.count(), 4)
     const oilGuideMarkers = p.locator('#markers button[title="' + taskName(taskId.oil) + '"][data-has-guide="1"]')
     assert.equal(await oilGuideMarkers.count(), 2)
+    assert.equal(await oilGuideMarkers.first().evaluate(el => getComputedStyle(el, '::after').content), 'none')
     const oilTitles = []
     for (const oilMarker of await oilGuideMarkers.all()) {
       await oilMarker.click()

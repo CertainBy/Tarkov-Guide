@@ -1,6 +1,8 @@
 import { screen } from 'electron'
 import { clampWindowBounds, DEFAULT_WINDOW_PREFS } from '../src/window-state.mjs'
 import { overlayPrefs, sanitizeOverlayContext } from '../src/overlay-data.mjs'
+import { fitOverlay, overlayMinimum, resizeOverlay } from '../src/overlay-geometry.mjs'
+import { createOverlayDetail } from './overlay-detail.mjs'
 import { createGuideWindow } from './windows.mjs'
 import { windowIpc } from './ipc.mjs'
 
@@ -11,7 +13,8 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
   let overlayClickThroughApplied = false
   let overlayWantVisible = false
   let overlayLogicalSize = { width: DEFAULT_WINDOW_PREFS.overlayBounds.width, height: DEFAULT_WINDOW_PREFS.overlayBounds.height }
-  let overlayProgrammaticMove = false
+  let drag = null
+  const detail = createOverlayDetail(() => overlayWin)
   const handleTrustedOverlay = windowIpc('overlay', () => overlayWin)
 
   function isOverlayVisible() {
@@ -39,23 +42,17 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     try { overlayWin.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true }) } catch {}
     overlayWin.setOpacity(preferences.current.overlayOpacity)
     overlayClickThroughApplied = Boolean(preferences.current.overlayClickThrough)
-    if (overlayClickThroughApplied) overlayWin.setIgnoreMouseEvents(true, { forward: true })
-    else overlayWin.setIgnoreMouseEvents(false)
+    if (overlayClickThroughApplied) {
+      cancelInteraction()
+      overlayWin.setIgnoreMouseEvents(true, { forward: true })
+    } else overlayWin.setIgnoreMouseEvents(false)
   }
 
   function saveOverlayBoundsImmediate() {
     if (overlayBoundsTimer) { clearTimeout(overlayBoundsTimer); overlayBoundsTimer = null }
     if (!overlayWin || overlayWin.isDestroyed()) return
     try {
-      const [x, y] = overlayWin.getPosition()
-      preferences.persist({
-        overlayBounds: {
-          x,
-          y,
-          width: overlayLogicalSize.width,
-          height: overlayLogicalSize.height,
-        },
-      })
+      preferences.persist({ overlayBounds: currentBounds() })
     } catch {}
   }
 
@@ -64,33 +61,52 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     overlayBoundsTimer = setTimeout(saveOverlayBoundsImmediate, 250)
   }
 
+  function cancelInteraction() {
+    detail.close()
+    if (drag?.edge === 'move') fitToDisplay()
+    drag = null
+  }
+
+  function currentBounds() {
+    const [x, y] = overlayWin.getPosition()
+    return { x, y, ...overlayLogicalSize }
+  }
+
+  function applyBounds(bounds) {
+    // Keep requested DIP dimensions. Reading back fractional-DPI bounds on each
+    // mousemove can grow a frameless window by a pixel at every step.
+    overlayLogicalSize = { width: bounds.width, height: bounds.height }
+    overlayWin.setBounds(bounds)
+    scheduleSaveOverlayBounds()
+  }
+
+  function fitToDisplay() {
+    if (!overlayWin || overlayWin.isDestroyed()) return
+    drag = null
+    const bounds = currentBounds()
+    applyBounds(fitOverlay(bounds, screen.getDisplayMatching(bounds).workArea))
+    detail.follow()
+  }
+
   function createOverlayWindow() {
     if (overlayWin && !overlayWin.isDestroyed()) return overlayWin
     const displays = screen.getAllDisplays()
     const primaryDisplay = screen.getPrimaryDisplay()
-    const bounds = clampWindowBounds(preferences.current.overlayBounds, displays, primaryDisplay, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
+    const bounds = clampWindowBounds(preferences.current.overlayBounds, displays, primaryDisplay, DEFAULT_WINDOW_PREFS.overlayBounds, overlayMinimum)
     overlayLogicalSize = { width: bounds.width, height: bounds.height }
     overlayWin = createGuideWindow('overlay', {
-      ...bounds, frame: false, resizable: true, movable: true, maximizable: false, minimizable: false,
+      ...bounds, frame: false, thickFrame: false, resizable: false, movable: true, maximizable: false, minimizable: false,
       fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, focusable: false, show: false,
-      minWidth: 260, minHeight: 220, backgroundColor: '#0f1517', opacity: preferences.current.overlayOpacity,
+      minWidth: overlayMinimum.width, minHeight: overlayMinimum.height, backgroundColor: '#0f1517', opacity: preferences.current.overlayOpacity,
     })
-    // Normalize initial DPI-scaled frameless bounds once so the first drag never jumps or grows.
-    overlayProgrammaticMove = true
-    try { overlayWin.setBounds(bounds) } finally { overlayProgrammaticMove = false }
+    overlayWin.setBounds(bounds)
     applyOverlayWindowPrefs()
-    overlayWin.on('will-resize', (_event, newBounds) => {
-      if (overlayProgrammaticMove || !newBounds) return
-      overlayLogicalSize = {
-        width: Math.max(260, Math.round(newBounds.width)),
-        height: Math.max(220, Math.round(newBounds.height)),
-      }
-    })
-    overlayWin.on('move', scheduleSaveOverlayBounds)
-    overlayWin.on('resize', () => {
-      if (overlayProgrammaticMove) return
-      scheduleSaveOverlayBounds()
-    })
+    overlayWin.on('move', detail.follow)
+    overlayWin.on('resize', detail.follow)
+    overlayWin.webContents.on('did-start-loading', cancelInteraction)
+    overlayWin.webContents.on('render-process-gone', cancelInteraction)
+    screen.on('display-removed', fitToDisplay)
+    screen.on('display-metrics-changed', fitToDisplay)
     overlayWin.on('close', (event) => {
       if (!isQuitting()) {
         event.preventDefault()
@@ -105,10 +121,15 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
       emitOverlayState()
     })
     overlayWin.on('hide', () => {
+      cancelInteraction()
+      saveOverlayBoundsImmediate()
       overlayWantVisible = false
       emitOverlayState()
     })
     overlayWin.on('closed', () => {
+      screen.removeListener('display-removed', fitToDisplay)
+      screen.removeListener('display-metrics-changed', fitToDisplay)
+      cancelInteraction()
       overlayWantVisible = false
       overlayWin = null
       emitOverlayState()
@@ -167,13 +188,10 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
 
   function resetOverlayBounds() {
     const primary = screen.getPrimaryDisplay()
-    const bounds = clampWindowBounds(null, [primary], primary, DEFAULT_WINDOW_PREFS.overlayBounds, { width: 260, height: 220 })
-    overlayLogicalSize = { width: bounds.width, height: bounds.height }
+    const bounds = clampWindowBounds(null, [primary], primary, DEFAULT_WINDOW_PREFS.overlayBounds, overlayMinimum)
+    cancelInteraction()
     preferences.resetOverlay(bounds)
-    if (overlayWin && !overlayWin.isDestroyed()) {
-      overlayProgrammaticMove = true
-      try { overlayWin.setBounds(bounds) } finally { overlayProgrammaticMove = false }
-    }
+    if (overlayWin && !overlayWin.isDestroyed()) applyBounds(bounds)
     return { ok: true, prefs: preferences.current, ...overlayState() }
   }
 
@@ -213,26 +231,44 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide()
     return { ok: true }
   })
-  handleTrustedOverlay('overlay:focus-main', () => { showAndFocusWindow(); return { ok: true } })
-  handleTrustedOverlay('overlay:move-by', (_event, payload) => {
-    const dx = payload?.dx, dy = payload?.dy
-    if (!Number.isFinite(dx) || !Number.isFinite(dy) || !overlayWin || overlayWin.isDestroyed()) return { ok: false }
-    const [x, y] = overlayWin.getPosition()
-    const nextX = x + Math.round(Math.max(-500, Math.min(500, dx)))
-    const nextY = y + Math.round(Math.max(-500, Math.min(500, dy)))
-    // Use setBounds with the locked logical size instead of setPosition to avoid Windows fractional-DPI window growth.
-    overlayProgrammaticMove = true
-    try {
-      overlayWin.setBounds({
-        x: nextX,
-        y: nextY,
-        width: overlayLogicalSize.width,
-        height: overlayLogicalSize.height,
-      })
-    } finally {
-      overlayProgrammaticMove = false
-    }
+  const canInteract = () => isOverlayVisible() && !overlayClickThroughApplied
+  handleTrustedOverlay('overlay:focus-main', () => {
+    if (!canInteract()) return { ok: false }
+    showAndFocusWindow()
     return { ok: true }
+  })
+  handleTrustedOverlay('overlay:detail', (_event, request) =>
+    canInteract() && detail.update(request, overlayContext?.quests))
+
+  handleTrustedOverlay('overlay:drag-start', (_event, edge) => {
+    if (!canInteract() || !['move', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'].includes(edge)) return false
+    const start = currentBounds()
+    drag = { start, edge, area: screen.getDisplayMatching(start).workArea }
+    return true
+  })
+  handleTrustedOverlay('overlay:drag', (_event, dx, dy, end) => {
+    if (!canInteract() || !drag || typeof end !== 'boolean' ||
+        ![dx, dy].every((v) => Number.isInteger(v) && Math.abs(v) <= 32768)) return false
+    const { start, edge, area } = drag
+    if (end) drag = null
+    if (edge === 'move') {
+      // Allow crossing display boundaries while captured, then fit on release.
+      const moved = { ...start, x: start.x + dx, y: start.y + dy }
+      const target = screen.getDisplayMatching(moved).workArea
+      const reachable = moved.x + moved.width >= target.x + 40 && moved.x <= target.x + target.width - 40 &&
+        moved.y + 20 >= target.y && moved.y <= target.y + target.height - 20
+      applyBounds(end || !reachable ? fitOverlay(moved, target) : moved)
+    } else {
+      applyBounds(resizeOverlay(start, edge, dx, dy, area))
+    }
+    return true
+  })
+  handleTrustedOverlay('overlay:size-step', (_event, step) => {
+    if (!canInteract() || drag || ![-1, 1].includes(step)) return false
+    const bounds = currentBounds()
+    const area = screen.getDisplayMatching(bounds).workArea
+    applyBounds(fitOverlay({ ...bounds, width: bounds.width + step * 60, height: bounds.height + step * 48 }, area))
+    return true
   })
 
   return {
@@ -251,6 +287,7 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
       if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:status-updated', envelope)
     },
     destroy() {
+      cancelInteraction()
       saveOverlayBoundsImmediate()
       if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy()
     },

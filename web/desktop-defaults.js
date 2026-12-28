@@ -3,6 +3,8 @@
 export const desktopDefaults = Object.freeze({
   alwaysOnTop: false,
   closeToTray: false,
+  quickStartSeen: false,
+  pinnedTasksOnly: false,
   hotkeyEnabled: true,
   hotkey: 'Alt+M',
   taskLogAutoRefresh: true,

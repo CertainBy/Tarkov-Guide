@@ -4,7 +4,7 @@ import { clampWindowBounds } from '../src/window-state.mjs'
 import { isTrustedWindowUrl } from '../src/protocol-assets.mjs'
 
 export function createGuideWindow(role, options) {
-  const preload = role === 'main' ? 'preload.cjs' : 'preload-overlay.cjs'
+  const preload = { main: 'preload.cjs', overlay: 'preload-overlay.cjs', 'overlay-detail': 'preload-overlay-detail.cjs' }[role]
   const win = new BrowserWindow({
     ...options,
     webPreferences: {
@@ -18,7 +18,7 @@ export function createGuideWindow(role, options) {
   win.setMenuBarVisibility(false)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event, url) => {
-    if (!isTrustedWindowUrl(url, role)) event.preventDefault()
+    if (role === 'overlay-detail' || !isTrustedWindowUrl(url, role)) event.preventDefault()
   })
   return win
 }

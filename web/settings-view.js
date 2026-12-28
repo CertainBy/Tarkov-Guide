@@ -1,5 +1,6 @@
 import { desktopDefaults, opacityPercent, preferenceToggles, shortcutKeys } from './desktop-defaults.js'
 import { formatClock, formatDateTime } from './time.js'
+import { priceUpdateLabel } from './market.js'
 
 function dataDirSourceLabel(source) {
   if (source === 'portable') return '同级 data\\'
@@ -179,7 +180,7 @@ export function createSettingsView({
               cls: taskProgress.pending > 0 ? 'gold' : 'muted',
               text:
                 taskProgress.pending > 0
-                  ? '检测到 ' + taskProgress.pending + ' 项任务进度待同步，可点击右侧按钮立即刷新。'
+                  ? '检测到 ' + taskProgress.pending + ' 项任务进度待同步，可点击按钮立即刷新。'
                   : taskProgress.lastSyncAt
                     ? '最近同步 · ' + formatClock(taskProgress.lastSyncAt)
                     : '等待读取本机 PvE 任务日志。',
@@ -207,7 +208,7 @@ export function createSettingsView({
               cls: 'muted',
               text: desktopPrefs.taskCatalogAutoUpdate
                 ? '已开启启动自动检查（每 24 小时最多联网一次），也可随时手动更新。'
-                : '默认不静默联网，仅点击「更新资料」或开启自动检查时访问 Tarkov.dev。',
+                : '点「更新资料」可先查看任务变化，再决定是否更新。',
             }
       catalogStatusEl.className = 'sync-inline-status ' + info.cls
       catalogStatusEl.textContent = info.text
@@ -239,7 +240,7 @@ export function createSettingsView({
     if (btnEl) {
       btnEl.disabled = Boolean(priceStatus?.updating)
       const lbl = btnEl.querySelector('.btn-label')
-      if (lbl) lbl.textContent = priceStatus?.updating ? '更新中…' : '立即更新报价'
+      if (lbl) lbl.textContent = priceStatus?.updating ? '更新中…' : priceStatus?.lastError ? '重试更新' : '立即更新报价'
     }
     const statusEl = $('settingsPriceStatus')
     if (!statusEl) return
@@ -255,24 +256,22 @@ export function createSettingsView({
         : ''
       info = {
         cls: 'red',
-        text: '自动/手动更新失败：' + priceStatus.lastError + cachedText + attemptText,
+        text: '更新失败，' + priceStatus.lastError + cachedText + attemptText,
       }
     } else if (Number.isFinite(priceStatus?.lastSuccessAt)) {
       const nextText =
         desktopPrefs.priceAutoRefresh !== false && Number.isFinite(priceStatus?.nextRefreshAt)
           ? ' · 下次自动刷新 ' + formatClock(priceStatus.nextRefreshAt)
           : ''
-      info = {
-        cls: 'green',
-        text: '已更新（' + formatClock(priceStatus.lastSuccessAt) + '）' + nextText,
-      }
+      const result = priceUpdateLabel(priceStatus.lastResult)
+      info = { cls: 'green', text: result + '（' + formatClock(priceStatus.lastSuccessAt) + '）' + nextText }
     } else if (desktopPrefs.priceAutoRefresh !== false) {
       const nextText = Number.isFinite(priceStatus?.nextRefreshAt)
         ? '，下次自动刷新 ' + formatClock(priceStatus.nextRefreshAt)
         : ''
       info = {
         cls: 'muted',
-        text: '已开启自动更新（启动异步刷新一次，之后每 2 小时及休眠唤醒到期后刷新' + nextText + '）。',
+        text: '已开启自动更新' + nextText + '。',
       }
     } else {
       info = {
@@ -287,7 +286,7 @@ export function createSettingsView({
   function renderUpdateStatus() {
     if (updateState.busy) return '<span class="muted">正在查询 GitHub Releases…</span>'
     const r = updateState.result
-    if (!r) return '<span class="muted">平时不会静默联网，只有点这里才检查新版本。</span>'
+    if (!r) return '<span class="muted">不会后台检查更新，点上方按钮才会查询新版本。</span>'
     if (r.status === 'update-available') {
       return (
         '<span class="green">发现新版本 v' +
@@ -337,31 +336,34 @@ export function createSettingsView({
     const activeEl = alreadyOpen && dlg.contains(document.activeElement) ? document.activeElement : null
     const activeAct = activeEl?.dataset?.act || ''
     const activeId = activeEl?.id || ''
-    const logEditorOpen = alreadyOpen && $('logFolderEditor') ? !$('logFolderEditor').hidden : false
-    const logInputVal = logEditorOpen ? $('logFolderPath')?.value || '' : ''
-    const selection = activeId === 'logFolderPath' ? [activeEl.selectionStart, activeEl.selectionEnd] : null
+    const logDraft = alreadyOpen && logFoldersUi.captureDraft()
     const hkHint = hotkeySlotStatus('main')
     const ovHkHint = hotkeySlotStatus('overlay')
     const lockHkHint = hotkeySlotStatus('overlayLock')
     const ovOpacityPct = opacityPercent(desktopPrefs.overlayOpacity)
     modal(
       '同步与设置',
-      '<h3>本机 PvE 日志</h3>' +
+      btn('intro:open', icon('compass', 16) + '重新打开新手引导', 'textlink') +
+        '<h3>本机 PvE 日志</h3>' +
         logFoldersUi.html +
         '<p class="muted">可直接选游戏安装目录，程序会自动识别其中的 Logs 或 build\\Logs。' +
         btn('position', '截图文件夹与定位设置 ' + icon('arrow-right', 14), 'textlink') +
         '</p>' +
-        '<p>实时监听本机游戏日志与截图目录（每 5 秒兜底扫描一次），按 PvE 模式和时间识别任务接取、完成和失败。日志刷新保留手动标记、目标记录、固定和笔记。在任务详情中点「恢复日志同步」可让该任务状态重新跟随日志。</p>' +
+        '<p>监听本机游戏日志和截图目录（每 5 秒检查一次），按 PvE 模式和时间同步任务状态，不会覆盖手动标记、目标勾选、固定和笔记。想让某条任务重新跟随日志，在任务详情里点「恢复日志同步」。</p>' +
         btn(
           'follow',
           '<span>新战局开始时自动切换 PvE 地图</span>' + icon(state.follow ? 'square-check' : 'square', 19),
           'row locate-opt ' + (state.follow ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(state.follow) + '"',
         ) +
         btn(
           'pref:taskLogAutoRefresh',
           '<div><strong>自动同步本机任务进度</strong><small>关闭后只在启动时同步一次，中途点「刷新进度」手动同步；战局切图和截图定位不受影响</small></div>' +
             icon(desktopPrefs.taskLogAutoRefresh !== false ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.taskLogAutoRefresh !== false ? 'on' : ''),
+          '',
+          ' aria-pressed="' + (desktopPrefs.taskLogAutoRefresh !== false) + '"',
         ) +
         '<div class="update-row"><div><strong>本机任务进度</strong><small id="settingsTaskLogStatus" class="sync-inline-status muted" role="status"></small></div>' +
         btn(
@@ -393,9 +395,11 @@ export function createSettingsView({
         '</div></div>' +
         btn(
           'pref:taskCatalogAutoUpdate',
-          '<div><strong>启动时自动检查更新任务资料</strong><small>默认关闭。开启后，启动时距离上次更新满 24 小时才会联网</small></div>' +
+          '<div><strong>启动时检查任务资料</strong><small>默认关闭。开启后，如果距上次更新已满 24 小时，启动时会自动更新。</small></div>' +
             icon(desktopPrefs.taskCatalogAutoUpdate ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.taskCatalogAutoUpdate ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(desktopPrefs.taskCatalogAutoUpdate) + '"',
         ) +
         '<p id="settingsTaskCatalogStatus" class="sync-inline-status muted" role="status"></p>' +
         '<h3>物品报价（Tarkov.dev）</h3>' +
@@ -412,9 +416,11 @@ export function createSettingsView({
         '</div>' +
         btn(
           'pref:priceAutoRefresh',
-          '<div><strong>自动更新 PvE 物品报价</strong><small>默认开启。启动时后台刷一次，之后每 2 小时或休眠唤醒到期补刷；失败时保留本地缓存</small></div>' +
+          '<div><strong>自动更新 PvE 物品报价</strong><small>启动时更新，之后每 2 小时更新一次。休眠期间错过的更新会在唤醒后补上。更新失败时保留上次报价。</small></div>' +
             icon(desktopPrefs.priceAutoRefresh !== false ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.priceAutoRefresh !== false ? 'on' : ''),
+          '',
+          ' aria-pressed="' + (desktopPrefs.priceAutoRefresh !== false) + '"',
         ) +
         '<p id="settingsPriceStatus" class="sync-inline-status muted" role="status"></p>' +
         '<h3>桌面窗口与快捷键</h3><div id="desktopPrefsBox">' +
@@ -423,18 +429,24 @@ export function createSettingsView({
           '<span>窗口置顶（始终保持在最前）</span>' +
             icon(desktopPrefs.alwaysOnTop ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.alwaysOnTop ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(desktopPrefs.alwaysOnTop) + '"',
         ) +
         btn(
           'pref:closeToTray',
           '<span>关闭窗口时最小化到系统托盘</span>' +
             icon(desktopPrefs.closeToTray ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.closeToTray ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(desktopPrefs.closeToTray) + '"',
         ) +
         btn(
           'pref:hotkeyEnabled',
           '<span>启用全局显隐快捷键</span>' +
             icon(desktopPrefs.hotkeyEnabled ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.hotkeyEnabled ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(desktopPrefs.hotkeyEnabled) + '"',
         ) +
         '<div class="hotkey-row">' +
         '<span class="hotkey-key" id="hotkeyValue">' +
@@ -448,9 +460,9 @@ export function createSettingsView({
         esc(hkHint.text) +
         '</p>' +
         '<h3>独立悬浮地图小窗</h3>' +
-        '<div class="update-row"><div><strong>纯看图置顶悬浮窗</strong><small>' +
-        (overlayVisible ? '已显示，可拖动和缩放，不抢游戏焦点' :
-          '已隐藏，' + (hotkeyStatus.overlay?.registered ? '按 ' + esc(hotkeyStatus.overlay.hotkey) + ' 或' : '') + '点右侧按钮打开') +
+        '<div class="update-row"><div><strong>置顶悬浮地图</strong><small>' +
+        (overlayVisible ? '拖动边角调整大小，点击任务旗或撤离点查看详情。' :
+          '已隐藏，' + (hotkeyStatus.overlay?.registered ? '按 ' + esc(hotkeyStatus.overlay.hotkey) + ' 或' : '') + '点按钮打开') +
         '</small></div><div class="update-actions">' +
         btn(
           'toggle-overlay',
@@ -470,6 +482,8 @@ export function createSettingsView({
           '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>新战局自动切图并同步截图定位；也可在主窗点「发到小窗」手动推送</small></div>' +
             icon(desktopPrefs.overlayFollowRaid !== false ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.overlayFollowRaid !== false ? 'on' : ''),
+          '',
+          ' aria-pressed="' + (desktopPrefs.overlayFollowRaid !== false) + '"',
         ) +
         btn(
           'pref:overlayClickThrough',
@@ -478,12 +492,16 @@ export function createSettingsView({
             '右键托盘图标解锁</small></div>' +
             icon(desktopPrefs.overlayClickThrough ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.overlayClickThrough ? 'on' : ''),
+          '',
+          ' aria-pressed="' + Boolean(desktopPrefs.overlayClickThrough) + '"',
         ) +
         btn(
           'pref:overlayHotkeyEnabled',
           '<span>启用悬浮窗显隐快捷键</span>' +
             icon(desktopPrefs.overlayHotkeyEnabled !== false ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.overlayHotkeyEnabled !== false ? 'on' : ''),
+          '',
+          ' aria-pressed="' + (desktopPrefs.overlayHotkeyEnabled !== false) + '"',
         ) +
         '<div class="hotkey-row">' +
         '<span class="hotkey-key" id="overlayHotkeyValue">' +
@@ -501,6 +519,8 @@ export function createSettingsView({
           '<span>启用鼠标穿透切换快捷键</span>' +
             icon(desktopPrefs.overlayLockHotkeyEnabled !== false ? 'square-check' : 'square', 19),
           'row locate-opt ' + (desktopPrefs.overlayLockHotkeyEnabled !== false ? 'on' : ''),
+          '',
+          ' aria-pressed="' + (desktopPrefs.overlayLockHotkeyEnabled !== false) + '"',
         ) +
         '<div class="hotkey-row">' +
         '<span class="hotkey-key" id="overlayLockHotkeyValue">' +
@@ -547,8 +567,8 @@ export function createSettingsView({
         btn('import', icon('upload') + '导入备份', 'secondary') +
         '</div>' +
         btn('reset', '从新档开始记录', 'textlink') +
-        '<h3>版本与更新</h3><div class="update-row"><div><strong>Tarkov-Guide</strong><small id="appVersion">当前版本 v' +
-        esc(desktopMeta.version) +
+        '<h3>版本与更新</h3><div class="update-row"><div><strong>Tarkov-Guide</strong><small id="appVersion">' +
+        (desktopMeta.version ? '当前版本 v' + esc(desktopMeta.version) : '版本未知') +
         '</small></div>' +
         btn('check-update', icon('refresh-cw', 16) + '检查更新', 'secondary') +
         '</div><p id="updateStatus" role="status">' +
@@ -557,10 +577,7 @@ export function createSettingsView({
         btn('credits', '数据来源与许可说明', 'textlink'),
     )
     updateSettingsSyncSection()
-    if (logEditorOpen && $('logFolderEditor')) {
-      $('logFolderEditor').hidden = false
-      if ($('logFolderPath')) $('logFolderPath').value = logInputVal
-    }
+    if (logDraft) logFoldersUi.restoreDraft(logDraft)
     const opacitySlider = $('settingsOverlayOpacity')
     if (opacitySlider) {
       opacitySlider.oninput = (e) => {
@@ -577,7 +594,6 @@ export function createSettingsView({
         null
       if (nextFocus && typeof nextFocus.focus === 'function') {
         nextFocus.focus({ preventScroll: true })
-        if (selection) nextFocus.setSelectionRange(...selection)
       }
       $('inside').scrollTop = prevScrollTop
     }
@@ -596,6 +612,8 @@ export function createSettingsView({
     const links = [
       ['Tarkov.dev · PvE 地图与撤离数据', 'https://json.tarkov.dev/pve/maps'],
       ['Tarkov.dev · PvE 商人任务', 'https://json.tarkov.dev/pve/tasks'],
+      ['任务攻略与实景图 · Escape from Tarkov Wiki', 'https://escapefromtarkov.fandom.com/'],
+      ['地图资料 · Tarkov.dev', 'https://tarkov.dev/maps'],
       ['交互地图 · Shebuka 与地图项目贡献者', 'https://github.com/the-hideout/tarkov-dev-svg-maps'],
       ['地图许可 CC BY-NC-SA 4.0', 'https://creativecommons.org/licenses/by-nc-sa/4.0/'],
       ['地图坐标与分层 · Tarkov.dev', 'https://github.com/the-hideout/tarkov-dev/blob/main/src/data/maps.json'],
@@ -614,7 +632,9 @@ export function createSettingsView({
     ]
     modal(
       '数据来源与说明',
-      '<p>非官方中文副屏工具，仅供个人非商业使用。SVG 地图经中文标注、配色、转向与分层调整后沿用 CC BY-NC-SA 4.0；实验室与迷宫底图来自 Tarkov.dev，破冰船来自 TarkovBOT.eu。</p><p>任务与物品基于 PvE 数据快照，不含全部剧情分支与随机任务，危险区标注也可能随版本变动。每局撤离请以游戏内清单、条件和倒计时为准。</p>' +
+      '<h3>免责声明</h3><p>Tarkov-Guide 是玩家制作的非官方工具，仅供个人非商业使用。部分任务攻略和实景图取自 Escape from Tarkov Wiki，部分地图资料取自 Tarkov.dev。原作权利归各自权利人所有。</p>' +
+      '<p>SVG 地图经过中文标注、配色、转向和分层调整，沿用 CC BY-NC-SA 4.0。实验室和迷宫底图来自 Tarkov.dev，破冰船底图来自 TarkovBOT.eu。</p>' +
+      '<p>任务资料未涵盖全部剧情分支和随机任务。物价、危险区和撤离条件可能变化，请以游戏内信息为准。</p>' +
         links
           .map(([name, url]) =>
             url.startsWith('https://')

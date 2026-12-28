@@ -1450,9 +1450,9 @@
       "equipment": [],
       "steps": [
         "进入立交桥（Interchange），依次前往并踩点以下三个撤离点（不需要实际从每个点撤离）：",
-        "1. 铁路撤离点（Railway Exfil，位于地图西北角）。",
-        "2. EMERCOM 检查站撤离点（UN Checkpoint / EMERCOM Checkpoint，位于地图东南角）。",
-        "3. 发电站载具撤离点（Power Station V-Ex，位于发电站外东北角车辆停靠处）。"
+        "铁路撤离点（Railway Exfil，位于地图西北角）。",
+        "EMERCOM 检查站撤离点（UN Checkpoint / EMERCOM Checkpoint，位于地图东南角）。",
+        "发电站载具撤离点（Power Station V-Ex，位于发电站外东北角车辆停靠处）。"
       ],
       "warnings": [
         "只需靠近访问踩点触发目标即可，不需要从这三个点全部撤离；但三个点位常有撤离点老六蹲守，靠近时多观察掩体与草丛。"
@@ -2616,11 +2616,11 @@
       "steps": [
         "达到 15 级并接取任务后进入储备站（Reserve），深入地下指挥地堡系统。",
         "在同一场战局内，依次走到并探明以下 5 处通往地面大楼的地下密闭门（带多扇门的楼栋只需找到任意 1 扇）：",
-        "1) 军医院密闭门（白主教 / White Bishop）；",
-        "2) 学院大楼密闭门（黑主教 / Black Bishop，两扇中任一）；",
-        "3) 1 号军营密闭门（黑兵 / Black Pawn，两扇中任一）；",
-        "4) 2 号军营密闭门（白兵 / White Pawn，两扇中任一）；",
-        "5) 空中管制中心大楼密闭门（白王 / White King）。",
+        "军医院密闭门（白主教 / White Bishop）。",
+        "学院大楼密闭门（黑主教 / Black Bishop，两扇中任一）。",
+        "1 号军营密闭门（黑兵 / Black Pawn，两扇中任一）。",
+        "2 号军营密闭门（白兵 / White Pawn，两扇中任一）。",
+        "空中管制中心大楼密闭门（白王 / White King）。",
         "全部触发后以“幸存”状态撤离储备站。"
       ],
       "warnings": [
@@ -3953,10 +3953,10 @@
       "equipment": [],
       "steps": [
         "进入塔科夫街区（Streets of Tarkov），依次前往 4 家指定商店踩点（务必走到商店中央区域以触发判定）：",
-        "1) Nikitskaya 大街的 Shestyorochka（Шестёрочка）商店；",
-        "2) Primorsky 大道的 Sparja（Спаржа）商店；",
-        "3) Pinewood 酒店内的 Sparja（Спаржа）商店；",
-        "4) Concordia 区的 Goshan 商店。",
+        "Nikitskaya 大街的 Shestyorochka（Шестёрочка）商店。",
+        "Primorsky 大道的 Sparja（Спаржа）商店。",
+        "Pinewood 酒店内的 Sparja（Спаржа）商店。",
+        "Concordia 区的 Goshan 商店。",
         "在任意食物刷新点搜寻 1 根带战局中找到（FiR）标记的 咸狗牛肉肠（Salty Dog beef sausage），撤离后上交给 Jaeger。"
       ],
       "warnings": [

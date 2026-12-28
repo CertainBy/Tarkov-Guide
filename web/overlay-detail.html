@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'" />
+    <title>地图标记</title>
+    <link rel="stylesheet" href="overlay-detail.css" />
+  </head>
+  <body>
+    <header>
+      <strong></strong>
+      <button type="button" aria-label="关闭详情" title="关闭详情">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6">
+          <path d="M3 3l10 10M13 3L3 13" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <h1></h1>
+      <small></small>
+      <p></p>
+      <section id="gallery" hidden>
+        <div class="gallery-bar">
+          <h2 id="photoLabel"></h2>
+          <nav aria-label="切换实景图">
+            <button id="prev" aria-label="上一张" title="上一张">‹</button>
+            <span id="counter" aria-live="polite"></span>
+            <button id="next" aria-label="下一张" title="下一张">›</button>
+          </nav>
+        </div>
+        <button id="photo" aria-label="放大实景图" aria-pressed="false"></button>
+        <div id="caption"></div>
+        <div id="tips"></div>
+      </section>
+      <section id="guide" hidden>
+        <h2>任务攻略</h2>
+        <div id="tip"></div>
+        <div id="sections"></div>
+      </section>
+    </main>
+  </body>
+</html>

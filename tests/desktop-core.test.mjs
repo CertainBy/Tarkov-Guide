@@ -17,6 +17,8 @@ import {
   resolveTaskGuidePaths, resolveTaskGuideRequest, taskGuideResponse,
 } from '../src/protocol-assets.mjs'
 import maps from '../web/maps.json' with { type: 'json' }
+import { sanitizeOverlayContext } from '../src/overlay-data.mjs'
+import { detailBounds, fitOverlay, resizeOverlay } from '../src/overlay-geometry.mjs'
 
 function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'pve-desktop-'))
@@ -708,10 +710,73 @@ test('语义版本识别 v 前缀和预发布，忽略构建元数据并拒绝�
   assert.equal(compareSemver('1.0.0-9007199254740992', '1.0.0-9007199254740993'), -1)
 })
 
+test('悬浮地图只接收坐标、有效目录编号和有长度限制的纯文本', () => {
+  const point = { map: 'woods', at: [1, 2] }
+  const linked = { ...point, taskId: 'a'.repeat(24), goalId: 'b'.repeat(24), alt: 3.2 }
+  assert.deepEqual(sanitizeOverlayContext({ quests: [{
+    ...linked, url: 'https://example.org', note: 'private', images: ['x'], walkthrough: {},
+  }] }).quests, [linked])
+  const quests = [
+    { ...point, title: '甲'.repeat(129), info: '乙'.repeat(513), taskId: 1, note: 'private', action: 'url' },
+    { ...point, title: { name: 'private' }, info: ['private'] },
+    { ...point, at: [1, Infinity] },
+  ]
+  assert.deepEqual(sanitizeOverlayContext({ quests }).quests, [
+    { ...point, title: '甲'.repeat(128), info: '乙'.repeat(512) }, point,
+  ])
+  assert.equal(sanitizeOverlayContext({ quests: [{ ...point, info: 'x'.repeat(250000) }] }), null)
+})
+
+test('悬浮窗在负坐标工作区的四边和四角拖动时固定对边，限制最小尺寸', () => {
+  const area = { x: -1600, y: -200, width: 1600, height: 900 }
+  const host = { x: -820, y: 50, width: 460, height: 380 }
+  for (const edge of ['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']) {
+    const resized = resizeOverlay(host, edge, 50, 40, area)
+    assert.equal(resized.x, host.x + (edge.includes('w') ? 50 : 0))
+    assert.equal(resized.y, host.y + (edge.includes('n') ? 40 : 0))
+    assert.equal(resized.x + resized.width, host.x + host.width + (edge.includes('e') ? 50 : 0))
+    assert.equal(resized.y + resized.height, host.y + host.height + (edge.includes('s') ? 40 : 0))
+  }
+  assert.deepEqual(resizeOverlay(host, 'nw', 900, 900, area), { x: -620, y: 210, width: 260, height: 220 })
+  assert.deepEqual(resizeOverlay(host, 'se', 900, 900, area), { ...host, width: 820, height: 650 })
+  assert.deepEqual(fitOverlay({ ...host, x: 100, y: -800 }, area), { ...host, x: -460, y: -200 })
+})
+
+test('详情窗优先左右换边，空间不足时上下停靠，始终留在当前工作区', () => {
+  const area = { x: -1200, y: 100, width: 1200, height: 900 }
+  const host = { x: -1200, y: 100, width: 400, height: 380 }
+  const right = detailBounds(host, area, 0)
+  assert.equal(right.x, -792)
+  assert.equal(right.y, 100)
+  const rich = detailBounds(host, area, 0, { gallery: {}, walkthrough: {} })
+  assert.equal(rich.x, right.x)
+  assert.ok(rich.width > right.width && rich.height > right.height)
+  assert.ok(rich.x + rich.width <= 0 && rich.y + rich.height <= area.y + area.height)
+  const left = detailBounds({ ...host, x: -400, y: 620 }, area, 380)
+  assert.equal(left.x + left.width, -408)
+  assert.equal(left.y + left.height, 1000)
+  const wide = { ...host, width: 1200 }
+  assert.equal(detailBounds(wide, area, 30).y, 488)
+  const above = detailBounds({ ...wide, y: 620 }, area, 30)
+  assert.equal(above.y + above.height, 612)
+  for (const bounds of [area, { ...area, width: 940 }, { ...area, height: 760 }]) {
+    const panel = detailBounds(bounds, area, 800)
+    assert.ok(panel.x >= area.x && panel.x + panel.width <= 0 && panel.y >= 100 && panel.y + panel.height <= 1000)
+    if (bounds.width < 1200) assert.ok(panel.x >= bounds.x + bounds.width)
+    if (bounds.height < 900) assert.ok(panel.y >= bounds.y + bounds.height)
+  }
+})
+
 test('renderer roles and IPC trust require the expected main frame and role-specific URL', () => {
   assert.equal(resolveRendererRole('app://guide/'), 'main')
   assert.equal(resolveRendererRole('app://guide/index.html?x=1'), 'main')
   assert.equal(resolveRendererRole('app://guide/overlay.html#map'), 'overlay')
+  const detail = { url: 'app://guide/overlay-detail.html' }
+  assert.equal(resolveRendererRole(detail.url), 'overlay-detail')
+  assert.equal(resolveRendererRole(detail.url + '?url=https://example.com'), null)
+  for (const role of ['overlay', 'main']) {
+    assert.equal(isTrustedIpcSender({ senderFrame: detail, expectedFrame: detail, role }), false)
+  }
   for (const url of ['app://guide/app.js', 'app://guide/other.html', 'https://guide/']) assert.equal(resolveRendererRole(url), null)
   assert.equal(isTrustedWindowUrl('app://guide/index.html', 'main'), true)
   assert.equal(isTrustedWindowUrl('app://guide/overlay.html', 'main'), false)
@@ -731,6 +796,7 @@ test('手动检查 GitHub 最新版本，区分可更新、已是最新、暂无
   const request = async (url, options) => {
     assert.equal(url, 'https://api.github.com/repos/CertainBy/Tarkov-Guide/releases/latest')
     assert.equal(options.headers['User-Agent'], 'Tarkov-Guide')
+    assert.equal(options.cache, 'no-store')
     assert.equal(options.redirect, 'error')
     assert.ok(options.signal instanceof AbortSignal)
     return Response.json({ tag_name: 'v0.2.0', html_url: releaseUrl })

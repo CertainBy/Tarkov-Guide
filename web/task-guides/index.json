@@ -737,21 +737,6 @@
       "map": "customs"
     },
     {
-      "id": "wiki-surprise-pve-zone-68341b407559f4e6d50bc0ce-68341b407559f4e6d50bc0d1-1",
-      "taskId": "68341b407559f4e6d50bc0ce",
-      "title": "上交战局中找到的物品：四级及以上护甲插板 实景参考",
-      "summary": "目标点位实景参考：上交战局中找到的物品：四级及以上护甲插板",
-      "images": [
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/05/KillaHelmet_with_FS.png/revision/latest?cb=20250419214618",
-          "caption": "Maska-1SCh (Killa Edition) with face shield",
-          "width": 127,
-          "height": 127
-        }
-      ],
-      "goalId": "68341b407559f4e6d50bc0d1"
-    },
-    {
       "id": "wiki-decisions-decisions-pve-zone-6834254f2f0e2a7eb90b62ef-overview-1",
       "taskId": "6834254f2f0e2a7eb90b62ef",
       "title": "两难抉择（PVE） 实景参考",
@@ -1337,12 +1322,13 @@
     {
       "id": "wiki-health-care-privacy-part-4-5a68667486f7742607157d28-6a606eb43eb95a13ff6aa1f3-1",
       "taskId": "5a68667486f7742607157d28",
-      "title": "耗尽腿部耐力获得“疲劳”效果，并持续至少 8 分钟 实景参考",
-      "summary": "目标点位实景参考：耗尽腿部耐力获得“疲劳”效果，并持续至少 8 分钟",
+      "title": "疲劳状态图标",
+      "summary": "耗尽腿部耐力后，检查是否出现了疲劳图标。",
       "images": [
         {
+          "src": "fatigue.webp",
           "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/01/Weightfatigue.12.4.png/revision/latest?cb=20230807005408",
-          "caption": "46px Fatigue",
+          "caption": "疲劳状态",
           "width": 24,
           "height": 22
         }
@@ -1427,39 +1413,6 @@
         }
       ],
       "map": "shoreline"
-    },
-    {
-      "id": "wiki-shady-business-5d25e48d86f77408251c4bfb-5d6949e786f774238a38d9e0-1",
-      "taskId": "5d25e48d86f77408251c4bfb",
-      "title": "在战局中找到加密U盘 实景参考",
-      "summary": "目标点位实景参考：在战局中找到加密U盘",
-      "images": [
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/74/USB_Location.png/revision/latest?cb=20171125201307",
-          "caption": "Flash drives inside the tent",
-          "width": 2496,
-          "height": 1404
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0f/Usb_campsite_customs.jpg/revision/latest?cb=20200611150015",
-          "caption": "Flash drives at the campsite",
-          "width": 2048,
-          "height": 1440
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/16/SecureFlashDriveSpawn.png/revision/latest?cb=20200405022644",
-          "caption": "Flash drive on the bed",
-          "width": 2560,
-          "height": 1440
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/34/Drive-in-PC.png/revision/latest?cb=20180322170709",
-          "caption": "Flash drive plugged into a PC",
-          "width": 766,
-          "height": 1061
-        }
-      ],
-      "goalId": "5d6949e786f774238a38d9e0"
     },
     {
       "id": "wiki-classified-technologies-60896888e4a85c72ef3fa300-60929ad46342771d851b827a-1",
@@ -1675,12 +1628,13 @@
     {
       "id": "wiki-indisputable-authority-67a097379f2068e74603c6ac-67a0df619fb6c42b9a08e8e9-1",
       "taskId": "67a097379f2068e74603c6ac",
-      "title": "在迷宫中找到并消灭“米诺陶” 实景参考",
-      "summary": "目标点位实景参考：在迷宫中找到并消灭“米诺陶”",
+      "title": "米诺陶的外观",
+      "summary": "在迷宫中辨认任务目标米诺陶。",
       "images": [
         {
+          "src": "the-labyrinth/shadow-of-tagilla.webp",
           "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/b/b5/ShadowOfTagilla.png/revision/latest?cb=20250401145409",
-          "caption": "Shadow of Tagilla",
+          "caption": "米诺陶（Shadow of Tagilla）",
           "width": 367,
           "height": 499
         }
@@ -1989,7 +1943,8 @@
           "height": 720
         }
       ],
-      "map": "factory"
+      "map": "factory",
+      "goalId": "66a0f391676953651bd8b796"
     },
     {
       "id": "wiki-wet-job-part-5-5a27bc6986f7741c7358402b-5a2e958d86f77416be092111-1",
@@ -2121,7 +2076,8 @@
           "height": 720
         }
       ],
-      "map": "factory"
+      "map": "factory",
+      "goalId": "59674fe586f7744f4e358aa2"
     },
     {
       "id": "wiki-bad-rep-evidence-5967530a86f77462ba22226b-overview-1",
@@ -2298,60 +2254,6 @@
       ],
       "goalId": "596a10d886f7741ddf17dbf0",
       "map": "woods"
-    },
-    {
-      "id": "wiki-general-wares-596a1e6c86f7741ddc2d3206-596a1f0486f77456630ea4d2-1",
-      "taskId": "596a1e6c86f7741ddc2d3206",
-      "title": "在战局中找到物品：牛肉罐头（小包装） 实景参考",
-      "summary": "目标点位实景参考：在战局中找到物品：牛肉罐头（小包装）",
-      "images": [
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/8/89/NewKIBALocation1.png/revision/latest?cb=20241201171539",
-          "caption": "Goshan Store",
-          "width": 1920,
-          "height": 1080
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/e/e0/Location_of_a_ration_supply_crate.png/revision/latest?cb=20191231053711",
-          "caption": "The location of a Ration supply crate next to a tank on Reserve",
-          "width": 1920,
-          "height": 1080
-        }
-      ],
-      "goalId": "596a1f0486f77456630ea4d2"
-    },
-    {
-      "id": "wiki-whats-on-the-flash-drive-5979ed3886f77431307dc512-5979ee2986f7743ec214c7a4-1",
-      "taskId": "5979ed3886f77431307dc512",
-      "title": "在战局中找到物品：加密 U 盘 实景参考",
-      "summary": "目标点位实景参考：在战局中找到物品：加密 U 盘",
-      "images": [
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/7/74/USB_Location.png/revision/latest?cb=20171125201307",
-          "caption": "Flash drives inside the tent",
-          "width": 2496,
-          "height": 1404
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/0/0f/Usb_campsite_customs.jpg/revision/latest?cb=20200611150015",
-          "caption": "Flash drives at the campsite",
-          "width": 2048,
-          "height": 1440
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/1/16/SecureFlashDriveSpawn.png/revision/latest?cb=20200405022644",
-          "caption": "Flash drive on the bed",
-          "width": 2560,
-          "height": 1440
-        },
-        {
-          "url": "https://static.wikia.nocookie.net/escapefromtarkov_gamepedia/images/3/34/Drive-in-PC.png/revision/latest?cb=20180322170709",
-          "caption": "Flash drive plugged into a PC",
-          "width": 766,
-          "height": 1061
-        }
-      ],
-      "goalId": "5979ee2986f7743ec214c7a4"
     },
     {
       "id": "wiki-golden-swag-5979eee086f774311955e614-overview-1",
@@ -3108,7 +3010,8 @@
           "height": 720
         }
       ],
-      "map": "woods"
+      "map": "woods",
+      "goalId": "5fd9fad9c1ce6b1a3b486d03"
     },
     {
       "id": "wiki-documents-60896b7bfa70fc097863b8f5-overview-1",
@@ -3875,7 +3778,8 @@
           "height": 720
         }
       ],
-      "map": "lighthouse"
+      "map": "lighthouse",
+      "goalId": "6399b45d98e4ed53fa4632db"
     },
     {
       "id": "wiki-provocation-63966ff54c3ef01b6f3ffad8-639a77b97cb1a8023d49f683-1",
@@ -5133,18 +5037,30 @@
     {
       "id": "wiki-work-smarter-675c1cf4a757ddd00404f0a3-675c1cf4a757ddd00404f0a6-1",
       "taskId": "675c1cf4a757ddd00404f0a3",
-      "title": "在海关找到秘密撤离点 实景参考",
-      "summary": "目标点位实景参考：在海关找到秘密撤离点",
+      "title": "走私者的船",
+      "summary": "到海关河边找走私者的船。",
+      "anchor": [-41.51, 122.67, -12.6],
       "images": [
         {
           "src": "customs/smuggler-s-boat-9e7d7934c3.webp",
-          "caption": "The Smugglers' Boat extraction",
+          "caption": "走私者的船",
           "width": 1280,
           "height": 720
-        },
+        }
+      ],
+      "goalId": "675c1cf4a757ddd00404f0a6",
+      "map": "customs"
+    },
+    {
+      "id": "wiki-work-smarter-675c1cf4a757ddd00404f0a3-675c1cf4a757ddd00404f0a6-2",
+      "taskId": "675c1cf4a757ddd00404f0a3",
+      "title": "走私者地堡",
+      "summary": "找到海关的 ZB-1012 地堡入口。",
+      "anchor": [462.47, -112.25, -1.5],
+      "images": [
         {
           "src": "customs/zb-1012-a2e1c42d8e.webp",
-          "caption": "The Smugglers' Bunker (ZB-1012) extraction",
+          "caption": "走私者地堡（ZB-1012）",
           "width": 1280,
           "height": 720
         }
@@ -5756,7 +5672,8 @@
           "width": 1280,
           "height": 720
         }
-      ]
+      ],
+      "goalId": "5a2806f886f774513d3e69f5"
     },
     {
       "id": "wiki-one-less-loose-end-669fa38fad7f1eac2607ed46-overview-1-factory",
@@ -6182,7 +6099,8 @@
           "width": 1280,
           "height": 720
         }
-      ]
+      ],
+      "goalId": "6a57565d0c4e021f681b32f0"
     },
     {
       "id": "wiki-saving-private-roman-69c27158e350f01390049e77-overview-1-woods",
@@ -10110,18 +10028,6 @@
           "caption": "View on the mined forested area from the camp, recognized by tree stumps, corpses and craters",
           "width": 1280,
           "height": 720
-        },
-        {
-          "src": "woods/woods-usec-camp-northwest-approach-mines2-66c41341d5.webp",
-          "caption": "View on the mined forested area from the camp, recognized by tree stumps, corpses and craters",
-          "width": 1280,
-          "height": 720
-        },
-        {
-          "src": "woods/woods-usec-camp-northwest-approach-mines-6512d82778.webp",
-          "caption": "North-west approach view that leads to the mined forested area",
-          "width": 1280,
-          "height": 720
         }
       ],
       "goalId": "639915f339cb4711771bedc6",
@@ -10150,48 +10056,26 @@
           "caption": "View on the mined forested area from the camp, recognized by tree stumps, corpses and craters",
           "width": 1280,
           "height": 720
-        },
-        {
-          "src": "woods/woods-usec-camp-northwest-approach-mines2-66c41341d5.webp",
-          "caption": "View on the mined forested area from the camp, recognized by tree stumps, corpses and craters",
-          "width": 1280,
-          "height": 720
-        },
-        {
-          "src": "woods/woods-usec-camp-northwest-approach-mines-6512d82778.webp",
-          "caption": "North-west approach view that leads to the mined forested area",
-          "width": 1280,
-          "height": 720
         }
       ],
       "goalId": "63991601deadb12b2d7c6027",
       "map": "woods"
     },
     {
-      "id": "wiki-provocation-63966ff54c3ef01b6f3ffad8-overview-2-kiba",
-      "taskId": "63966ff54c3ef01b6f3ffad8",
-      "title": "Kiba Arms 咸狗牛肉肠藏匿点",
-      "summary": "Kiba 店内沙发。",
-      "images": [
-        {
-          "src": "interchange/provocationcouch-d5e28dab88.webp",
-          "caption": "The couch",
-          "width": 1280,
-          "height": 720
-        }
-      ],
-      "goalId": "639a77b97cb1a8023d49f683",
-      "map": "interchange"
-    },
-    {
       "id": "wiki-provocation-63966ff54c3ef01b6f3ffad8-overview-2-saferoom",
       "taskId": "63966ff54c3ef01b6f3ffad8",
       "title": "安全屋私酒藏匿点",
-      "summary": "Saferoom Exfil 撤离点门。",
+      "summary": "打开地下停车场安全屋撤离点，将私酒藏匿在室内沙发上。",
       "images": [
         {
           "src": "interchange/ic-saferoom-exfil-3d0dde778b.webp",
           "caption": "Door to the Saferoom Exfil extraction",
+          "width": 1280,
+          "height": 720
+        },
+        {
+          "src": "interchange/provocationcouch-d5e28dab88.webp",
+          "caption": "The couch",
           "width": 1280,
           "height": 720
         }
@@ -10240,15 +10124,27 @@
     {
       "id": "breadcrumbs-human",
       "taskId": "639670029113f06a7c3b2377",
-      "title": "人体实验室与文件夹刷新点",
-      "summary": "玻璃房、会议室入口及多处文件夹刷新点。",
+      "title": "人体实验室（黑卡房玻璃间）",
+      "summary": "一层人体实验室（黑卡房），进入内部玻璃隔间即可触发搜索目标。",
       "images": [
         {
           "src": "the-lab/the-lab-showcase-16-e1251ebe0b.webp",
           "caption": "The glassed room",
           "width": 1280,
           "height": 720
-        },
+        }
+      ],
+      "goalId": "63a7cfe104d3dc28a52a20fc",
+      "map": "the-lab"
+    },
+    {
+      "id": "breadcrumbs-manager-office",
+      "taskId": "639670029113f06a7c3b2377",
+      "goalId": "639ae49a5e3c9b787264d675",
+      "map": "the-lab",
+      "title": "主管办公室与会议室（加密磁带）",
+      "summary": "二层会议室前台、椭圆会议桌及上锁主管办公室内的加密磁带刷新点。",
+      "images": [
         {
           "src": "the-lab/managersofficeentrance-911d9baa84.webp",
           "caption": "Entrance to the conference room",
@@ -10309,9 +10205,7 @@
           "width": 1280,
           "height": 720
         }
-      ],
-      "goalId": "63a7cfe104d3dc28a52a20fc",
-      "map": "the-lab"
+      ]
     },
     {
       "id": "wiki-debtor-639dbaf17c898a131e1cffff-overview-1-debtor",
@@ -10998,18 +10892,12 @@
     {
       "id": "wiki-abandoned-cargo-675c03d1f7da9792a405549a-overview-1-c1",
       "taskId": "675c03d1f7da9792a405549a",
-      "title": "第一批 TerraGroup 货箱",
-      "summary": "Warehouse 17 及西侧货物。",
+      "title": "第一批 TerraGroup 货箱（锅炉房淋浴间旁）",
+      "summary": "锅炉房建筑东侧淋浴间旁货箱。",
       "images": [
         {
-          "src": "customs/warehouse17-05c62e0d4a.webp",
-          "caption": "Warehouse 17 southern entrance",
-          "width": 1280,
-          "height": 720
-        },
-        {
-          "src": "customs/abandoned-cargo-1-c27c673f39.webp",
-          "caption": "Cargo on the west side of the warehouse",
+          "src": "customs/abandoned-cargo-2-95ff2aea28.webp",
+          "caption": "Cargo next to the showers",
           "width": 1280,
           "height": 720
         }
@@ -11020,12 +10908,12 @@
     {
       "id": "wiki-abandoned-cargo-675c03d1f7da9792a405549a-overview-1-c2",
       "taskId": "675c03d1f7da9792a405549a",
-      "title": "第二批 TerraGroup 货箱",
-      "summary": "淋浴间旁货物。",
+      "title": "第二批 TerraGroup 货箱（大红仓西侧）",
+      "summary": "大红仓（Tarcone 仓库）西侧货箱。",
       "images": [
         {
-          "src": "customs/abandoned-cargo-2-95ff2aea28.webp",
-          "caption": "Cargo next to the showers",
+          "src": "customs/abandoned-cargo-1-c27c673f39.webp",
+          "caption": "Cargo on the west side of the warehouse",
           "width": 1280,
           "height": 720
         }
@@ -11106,9 +10994,15 @@
     {
       "id": "wiki-abandoned-cargo-675c03d1f7da9792a405549a-overview-1-c7",
       "taskId": "675c03d1f7da9792a405549a",
-      "title": "第七批 TerraGroup 货箱",
-      "summary": "一楼货物。",
+      "title": "第七批 TerraGroup 货箱（17 号仓库一楼）",
+      "summary": "从 17 号仓库南门进入，一楼室内货箱。",
       "images": [
+        {
+          "src": "customs/warehouse17-05c62e0d4a.webp",
+          "caption": "Warehouse 17 southern entrance",
+          "width": 1280,
+          "height": 720
+        },
         {
           "src": "customs/abandoned-cargo-7-9405704d29.webp",
           "caption": "Cargo on the first floor",
@@ -11182,12 +11076,6 @@
           "caption": "Staircase to the third floor on the second floor",
           "width": 1280,
           "height": 720
-        },
-        {
-          "src": "customs/provide-viewership-spot-1-way-e6b32bfc8a.webp",
-          "caption": "Staircase to the third floor on the second floor",
-          "width": 1280,
-          "height": 720
         }
       ],
       "goalId": "675c1c87caddcfa893af10e9",
@@ -11221,12 +11109,6 @@
       "title": "摄像头 3（连廊左侧管道）",
       "summary": "北楼二楼连廊及出口左侧管道。",
       "images": [
-        {
-          "src": "customs/provide-viewership-spot-3-way-778fa005ba.webp",
-          "caption": "Connector to the southern building next to the staircase on the second floor of the northern building",
-          "width": 1280,
-          "height": 720
-        },
         {
           "src": "customs/provide-viewership-spot-3-way-778fa005ba.webp",
           "caption": "Connector to the southern building next to the staircase on the second floor of the northern building",
@@ -11842,8 +11724,8 @@
     {
       "id": "wiki-small-business-part-3-66631493312343839d032d22-overview-1-woods-river",
       "taskId": "66631493312343839d032d22",
-      "title": "河边村庄祭祀圈",
-      "summary": "检查站旁祭祀圈藏匿点。",
+      "title": "锯木厂西侧（检查站旁）祭祀圈",
+      "summary": "检查站南侧树林祭祀圈藏匿点。",
       "images": [
         {
           "src": "woods/checkpointviewtomarkedcircle-64fc3be57c.webp",
@@ -11859,29 +11741,31 @@
         },
         {
           "src": "woods/cultists-ritual-place-77ebff3cb0.webp",
-          "caption": "The marked circle",
-          "width": 1280,
-          "height": 720
-        }
-      ],
-      "goalId": "666733e565831d5bafa18bbb",
-      "map": "woods"
-    },
-    {
-      "id": "wiki-small-business-part-3-66631493312343839d032d22-overview-1-woods-sawmill",
-      "taskId": "66631493312343839d032d22",
-      "title": "锯木厂旁祭祀圈",
-      "summary": "森林第二处祭祀圈藏匿点。",
-      "images": [
-        {
-          "src": "woods/the-second-ritual-spot-in-the-woods-a18d017687.webp",
-          "caption": "Stashing spot at the marked circle",
+          "caption": "锯木厂西侧检查站旁祭祀圈（地图坐标对应此处）",
           "width": 1280,
           "height": 720
         }
       ],
       "goalId": "666733e7430c8972d6a5f438",
-      "map": "woods"
+      "map": "woods",
+      "tips": "从锯木厂往西走到检查站，在路障旁向南看，祭祀圈就在大石头附近。"
+    },
+    {
+      "id": "wiki-small-business-part-3-66631493312343839d032d22-overview-1-woods-sawmill",
+      "taskId": "66631493312343839d032d22",
+      "title": "北侧废弃村庄（河边村）祭祀圈",
+      "summary": "森林北侧废弃村庄房屋后院祭祀圈藏匿点。",
+      "images": [
+        {
+          "src": "woods/the-second-ritual-spot-in-the-woods-a18d017687.webp",
+          "caption": "北侧废弃村庄后院祭祀圈（地图坐标对应此处）",
+          "width": 1280,
+          "height": 720
+        }
+      ],
+      "goalId": "666733e565831d5bafa18bbb",
+      "map": "woods",
+      "tips": "在河边的废弃村庄找到教堂，再到教堂北侧的民宅后院找祭祀圈。"
     },
     {
       "id": "wiki-needle-in-a-haystack-67a0964e972c11a3f507731b-overview-3-interchange-track",
@@ -12044,7 +11928,8 @@
           "height": 720
         }
       ],
-      "map": "woods"
+      "map": "woods",
+      "goalId": "66ab970848ddbe9d4a0c49ab"
     },
     {
       "id": "wiki-forester-s-duty-66ab9da7eb102b9bcd08591c-66ab9da7eb102b9bcd08591f-1",
