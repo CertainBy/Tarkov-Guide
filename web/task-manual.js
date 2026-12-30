@@ -1,6 +1,8 @@
-import { localStamp, resumeLog, setProgress } from './core.js'
+import { goalEvidence, localStamp, resumeLog, setProgress } from './core.js'
 import { locations } from './landmarks.js'
 import { categoryOf, mapScope, matchesMap, orderTasks } from './task-book.js'
+import { createTaskTree } from './task-tree-view.js'
+import { taskLog } from './story-log.js'
 
 const categories = {
   all: '全部类型', story: '主线剧情', trader: '商人', special: '特殊',
@@ -18,17 +20,36 @@ export function createTaskManual({
   let q = ''
   let taskMap = ''
   let expanded = ''
-  let returnTo = ''
+  let returnTo = 'list'
   let detailNeedsRefresh = false
   const expandedDoneGoals = new Set()
   const expandedWalkthroughs = new Set()
+  const tree = createTaskTree({
+    $, icon, esc, modal, allTasks, status, statusNames,
+    openDetail(id) {
+      returnTo = 'tree'
+      detail(id)
+    },
+  })
+  const destinations = {
+    panel: { label: '回到地图', go: () => dlg.close() },
+    tree: { label: '返回任务树', go: tree.refresh },
+    list: { label: '返回列表', go: taskList },
+  }
 
+  // The tree and its detail share one dialog. Only dismiss the current layer.
+  dlg.addEventListener('cancel', e => {
+    if (returnTo !== 'tree' || !$('taskstate')) return
+    e.preventDefault()
+    tree.refresh()
+  })
   dlg.addEventListener('close', () => {
     detailNeedsRefresh = false
   })
 
   function refreshView() {
     if (!dlg.open) return
+    if ($('treeCanvas')) return tree.refresh()
     if ($('taskrows')) {
       renderRows(true)
       updateTaskManualSyncBar()
@@ -222,7 +243,7 @@ export function createTaskManual({
               '</span><span class="state ' +
               st +
               '">' +
-              statusNames[st] +
+              statusNames(t)[st] +
               '</span>' +
               icon('chevron-right', 16),
             'row',
@@ -237,18 +258,34 @@ export function createTaskManual({
         '</div>'
   }
   function statusSource(t, st, state) {
-    if (t.custom || t.manualOnly) return '<p class="muted">本机手动记录 · ' + statusNames[st] + '</p>'
-    const log = state.log[t.id]
+    const names = statusNames(t)
+    if (t.manualOnly) return '<p class="muted">进度需手动记录，游戏日志不会自动更新此项。</p>'
+    if (t.custom) return '<p class="muted">本机手动记录 · ' + names[st] + '</p>'
+    const log = taskLog(state.log, t.id)
     const marked = state.manual[t.id]?.status
+    const source = log?.inferredFrom
+      ? 'PvE 日志线索：' + esc(log.inferredFrom) + ' · 章节是否完成未知'
+      : '最新 PvE 日志：' + (log ? names[log.status] : '暂无记录')
     return '<p class="muted task-source">' +
-      (marked ? '手动标记：' + statusNames[st] + '　' : '') +
-      '最新 PvE 日志：' + (log ? statusNames[log.status] + (log.stamp ? ' · ' + esc(log.stamp.slice(0, 19)) : '') : '暂无记录') +
+      (marked ? '手动标记：' + names[st] + '　' : t.logId && !log && st === 'active' ? '已勾选小目标　' : '') +
+      source + (log?.stamp ? ' · ' + esc(log.stamp.slice(0, 19)) : '') +
       (marked ? btn('resume-log', '恢复日志同步', 'textlink', '清除手动状态，保留目标记录、固定和笔记') : '') +
+      '</p>' +
+      (t.logId ? '<p class="muted">日志可能缺少章节通知。可手动更正目标和记录分支。</p>' : '')
+  }
+  function goalSource(t, g, state, goalAttr) {
+    if (!t.logId) return ''
+    const evidence = goalEvidence(state, t.id, g)
+    if (!evidence) return ''
+    const override = Object.hasOwn(state.manual[t.id]?.ticks || {}, g.id)
+    return '<p class="muted goal-source">' +
+      (override ? '已手动更正 · 日志来源 ' : '日志推断 · ') + esc(evidence.name) + ' · ' + esc(evidence.stamp.slice(0, 19)) +
+      (override ? btn('resume-goal', '恢复推断', 'textlink', '恢复此目标的日志推断', goalAttr) : '') +
       '</p>'
   }
   function taskInfo(t, entry) {
     if (t.custom) return ''
-    const choices = t.manualOnly ? t.choices : null
+    const choices = t.category === 'story' ? t.choices : null
     const selected = choices?.find((c) => c.id === entry?.choice)
     return (t.description ? '<p class="task-description">' + esc(t.description) + '</p>' : '') +
       (t.requirements?.length ? '<h3>任务条件</h3><ul class="requirements">' +
@@ -325,7 +362,8 @@ export function createTaskManual({
       st = status(id)
     modal(
       esc(t.name),
-      '<p class="muted">' +
+      (returnTo === 'tree' ? btn('backlist', icon('arrow-left', 16) + destinations.tree.label, 'textlink') : '') +
+        '<p class="muted">' +
         [t.trader, t.en, t.level ? '等级 ≥ ' + t.level : '', mapLabel(t)].filter(Boolean).map(esc).join(' · ') +
         '</p><div class="bar">' +
         btn(
@@ -334,11 +372,12 @@ export function createTaskManual({
           'secondary',
         ) +
         '<select id="taskstate" aria-label="任务状态">' +
-        Object.entries(statusNames)
+        Object.entries(statusNames(t))
           .map(([v, n]) => '<option value="' + v + '" ' + (v === st ? 'selected' : '') + '>' + n + '</option>')
           .join('') +
         '</select>' +
-        gallery.wikiButton(t, t.manualOnly ? '参考资料' : 'Wiki 攻略') +
+        gallery.wikiButton(t, t.manualOnly || t.logId ? '参考资料' : 'Wiki 攻略') +
+        (returnTo === 'tree' ? '' : btn('tree-locate', icon('waypoints', 16) + '在任务树中定位', 'secondary')) +
         '</div>' +
         statusSource(t, st, state) +
         taskInfo(t, state.manual[id]) +
@@ -387,6 +426,7 @@ export function createTaskManual({
                   '</div>'
                 : '') +
               '</div>' +
+              goalSource(t, g, state, goalAttr) +
               dots
                 .map((k) =>
                   btn(
@@ -414,7 +454,7 @@ export function createTaskManual({
             t.needs
               .map((k) =>
                 byId.has(k)
-                  ? btn('related:' + k, esc(task(k).name) + ' · ' + statusNames[status(k)], 'textlink')
+                  ? btn('related:' + k, esc(task(k).name) + ' · ' + statusNames(task(k))[status(k)], 'textlink')
                   : '',
               )
               .join(' ')
@@ -424,12 +464,12 @@ export function createTaskManual({
         '</textarea><div class="formactions">' +
         btn(
           'backlist',
-          returnTo === 'panel' ? '回到地图' : '返回列表',
+          destinations[returnTo].label,
           'secondary',
         ) +
         btn(
           'complete',
-          st === 'done' ? '改回进行中' : t.manualOnly || t.custom ? '标为完成' : '已交付，标为完成',
+          st === 'done' ? '改回进行中' : t.manualOnly || t.logId || t.custom ? '标为完成' : '已交付，标为完成',
           'primary',
           '',
           ' data-next-status="' + (st === 'done' ? 'active' : 'done') + '"',
@@ -482,7 +522,7 @@ export function createTaskManual({
     const m = manual(t.id)
     const v = checked(t, g)
     setProgress(m, g, delta === 0 ? (v === g.n ? 0 : g.n) : v + delta)
-    if (status(t.id) !== 'active') {
+    if (!t.logId && status(t.id) !== 'active') {
       m.status = 'active'
       m.at = localStamp()
     }
@@ -526,6 +566,12 @@ export function createTaskManual({
         detail(expanded, true)
         break
       }
+      case 'task-tree':
+        tree.show()
+        break
+      case 'tree-locate':
+        tree.show(expanded)
+        break
       case 'tasks':
         category = 'all'
         filter = !state.pins.length && allTasks().some((t) => status(t.id) === 'active') ? 'active' : 'all'
@@ -554,6 +600,14 @@ export function createTaskManual({
         refresh()
         detail(expanded, true)
         break
+      case 'resume-goal': {
+        const goal = triggerEl?.dataset.goalId
+        const ticks = state.manual[expanded]?.ticks
+        if (ticks && goal) delete ticks[goal]
+        refresh()
+        detail(expanded, true)
+        break
+      }
       case 'open':
       case 'detail':
         returnTo = cmd === 'open' ? 'list' : 'panel'
@@ -563,8 +617,7 @@ export function createTaskManual({
         detail(id)
         break
       case 'backlist':
-        if (returnTo === 'panel') dlg.close()
-        else taskList()
+        destinations[returnTo].go()
         break
       case 'newtask':
         addTask()

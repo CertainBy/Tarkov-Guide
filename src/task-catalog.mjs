@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { isAllowedExternalUrl } from '../web/external-url.js'
 import { canonicalTaskId } from '../web/core.js'
+import { conditionText } from '../web/task-book.js'
 
 export const catalogSources = ['tasks', 'tasks_zh', 'tasks_en', 'traders', 'traders_en', 'items_zh', 'items_en', 'maps']
 const aliases = new Map([
@@ -38,7 +39,6 @@ function mapScope(task, areas, english) {
   return general ? 'general' : 'unknown'
 }
 
-const statuses = new Map([['complete', '已完成'], ['active', '进行中'], ['failed', '已失败']])
 const comparisons = new Map([['>=', '≥'], ['<=', '≤'], ['==', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['=', '=']])
 // The same prefixes identify requirements in format-1 caches and new catalogs.
 const requirementPrefix = {
@@ -58,12 +58,13 @@ function delay(seconds) {
 }
 
 function conditions(task, taskName, traderName) {
-  const needs = [], requirements = []
+  const needs = [], statusNeeds = [], requirements = []
   for (const r of task.taskRequirements ?? []) {
     if (!text(r?.task) || !Array.isArray(r.status) || !r.status.length || !r.status.every(text)) continue
     const complete = r.status.length === 1 && r.status[0] === 'complete'
     if (complete) needs.push(canonicalTaskId(r.task))
-    const states = r.status.map(s => statuses.get(s) ?? s).join('或')
+    const states = conditionText(r.status)
+    if (!complete && hexId.test(r.task)) statusNeeds.push({ id: canonicalTaskId(r.task), states: [...r.status] })
     requirements.push((complete ? requirementPrefix.complete : requirementPrefix.status) + '「' + taskName(r.task) + '」' + states)
   }
   for (const r of task.traderRequirements ?? []) {
@@ -88,7 +89,7 @@ function conditions(task, taskName, traderName) {
     if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || max < min) throw Error('解锁等待时间不完整')
     requirements.push(requirementPrefix.delay + (min === max ? delay(min) : delay(min) + ' 至 ' + delay(max)))
   }
-  return { needs, requirements }
+  return { needs, requirements, ...(statusNeeds.length && { statusNeeds }) }
 }
 
 // Only exact binary ties need correcting to match Python's round().
@@ -334,6 +335,8 @@ export function validateCatalog({ tasks, items }, { mapKeys: keys, bundled, prev
       !Array.isArray(task.maps) || !task.maps.every((key) => mapKeys.has(key)) ||
       ('mapScope' in task && !(task.maps.length ? task.mapScope === 'specific' : ['unknown', 'general'].includes(task.mapScope))) ||
       ('requirements' in task && (!Array.isArray(task.requirements) || !task.requirements.every(text))) ||
+      ('statusNeeds' in task && (!Array.isArray(task.statusNeeds) || !task.statusNeeds.every(
+        r => text(r?.id) && hexId.test(r.id) && Array.isArray(r.states) && r.states.length && r.states.every(text)))) ||
       ('category' in task && !['special', 'daily'].includes(task.category)) ||
       !Array.isArray(task.needs) || !task.needs.every((id) => typeof id === 'string' && hexId.test(id)) ||
       !Array.isArray(task.goals)

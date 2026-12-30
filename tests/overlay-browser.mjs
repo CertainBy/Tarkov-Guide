@@ -32,9 +32,9 @@ try {
   assert.equal(isolation.require, 'undefined')
   assert.equal(isolation.process, 'undefined')
   assert.deepEqual(isolation.api, ['bootstrap', 'detail', 'drag', 'focusMain', 'hide', 'onDetailClosed',
-    'onPrefsChanged', 'onSnapshot', 'onStatusUpdated', 'sizeStep', 'startDrag', 'updatePrefs'])
+    'onPrefsChanged', 'onSnapshot', 'onStatusUpdated', 'startDrag', 'updatePrefs'])
 
-  const prefKeys = ['overlayClickThrough', 'overlayFollowRaid', 'overlayHotkey', 'overlayLockHotkey', 'overlayOpacity']
+  const prefKeys = ['overlayClickThrough', 'overlayHotkey', 'overlayLockHotkey', 'overlayOpacity']
   const initial = await overlay.evaluate(async () => {
     window.tarkovOverlay.onPrefsChanged((data) => { window.lastOverlayPrefs = data })
     return window.tarkovOverlay.bootstrap()
@@ -137,7 +137,11 @@ try {
   assert.ok(!zoomed || zoomed.s > 0, 'zoom-in control remains interactive without taking activation focus')
   const initialName = await overlay.locator('#overlayMapName').innerText()
   assert.ok(initialName)
-  await overlay.locator('[data-ov="floor-next"]').count().then(async (count) => { if (count) await overlay.locator('[data-ov="floor-next"]').click() })
+  assert.equal(await overlay.locator('#ovFloorBtn, #ovFollowBtn').count(), 0)
+  assert.equal(await page.locator('[data-act="send-overlay"]').count(), 0)
+  assert.equal((await overlay.evaluate(() => window.tarkovOverlay.updatePrefs({ overlayFollowRaid: false }))).ok, false)
+  const updated = await page.evaluate(() => window.tarkovGuide.updatePrefs({ overlayFollowRaid: false }))
+  assert.ok(!Object.hasOwn(updated.prefs, 'overlayFollowRaid'))
   await overlay.locator('[data-ov="fit"]').click()
 
   // Actual Alt+N handling remains registered through Electron's global shortcut service.
@@ -200,10 +204,11 @@ try {
   for (const label of ['主窗口置顶', '悬浮小窗鼠标穿透', '重置悬浮小窗位置', '退出']) assert.ok(tray.includes(label), label)
   assert.ok(tray.some((label) => label.includes('悬浮小窗')))
 
-  // Passive raid updates are delivered while the main window is hidden, and explicit sends pin the selected map.
+  // The main window still supplies map and floor while hidden.
   const mapKey = 'customs'
-  const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z'
   const shot = { x: -327, y: 15, z: 19, q: [0, 0.7, 0, 0.7], time: Date.now() }
+  // A screenshot at the exact start of a raid is deliberately excluded.
+  const stamp = new Date(shot.time - 1000).toISOString().replace('T', ' ').slice(0, 19) + 'Z'
   await guide.setStatusMock({ mode: 'pve', raid: { key: 'bigmap', stamp }, shot, shots: [shot] })
   await overlay.evaluate(() => {
     window.__statusLog = []
@@ -211,7 +216,7 @@ try {
   })
   await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.toggleVisibility())
   await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.pushStatus('overlay-e2e'))
-  await overlay.waitForTimeout(500)
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
   const raidView = await overlay.evaluate(async () => ({
     status: (await window.tarkovOverlay.bootstrap()).statusEnvelope,
     received: window.__statusLog,
@@ -243,45 +248,46 @@ try {
     await electronApp.evaluate(() => globalThis.__tarkovDesktopApp.pushStatus('overlay-e2e'))
   }
   const current = (point) => ({ mode: 'pve', raid: { key: 'bigmap', stamp }, shot: point, shots: [shot, point] })
-  const follow = async (enabled) => {
-    await overlay.locator('#ovFollowBtn').click()
-    await overlay.locator('#ovFollowBtn[aria-pressed="' + enabled + '"]').waitFor({ timeout: 2000 })
-    await page.waitForFunction((expected) => window.tarkovGuide.bootstrap()
-      .then(({ prefs }) => prefs.overlayFollowRaid === expected), enabled)
-  }
-  await follow(false)
-  const paused = { ...shot, x: -309, time: shot.time + 100 }
-  await push(current(paused))
+  const nextShot = { ...shot, x: -309, time: shot.time + 100 }
+  await push(current(nextShot))
   await page.locator('#xyz').filter({ hasText: 'X -309' }).waitFor({ timeout: 2000 })
-  await overlay.waitForFunction(() => window.__statusLog.at(-1)?.data.shot?.x === -309)
-  assert.match(await overlay.innerText('#ovCoords'), /X -327/)
-  const otherRaid = { ...current(paused), raid: { key: 'Sandbox', stamp } }
-  await push(otherRaid)
-  await overlay.locator('#ovCoords').waitFor({ state: 'hidden', timeout: 1500 })
-  assert.equal(await overlay.innerText('#overlayMapName'), maps[mapKey].name)
-  assert.equal(await overlay.locator('#markers .you').count(), 0)
-  await push(current(paused))
-  await follow(true)
   await overlay.locator('#ovCoords').filter({ hasText: 'X -309' }).waitFor({ timeout: 2000 })
   // A copied or replaced file can share the previous timestamp and still be a different fix.
-  await push(current({ ...paused, x: -312 }))
+  await push(current({ ...nextShot, x: -312 }))
   await page.locator('#xyz').filter({ hasText: 'X -312' }).waitFor({ timeout: 2000 })
   await overlay.locator('#ovCoords').filter({ hasText: 'X -312' }).waitFor({ timeout: 2000 })
-  await follow(false)
-  const sent = { ...shot, x: -327, time: paused.time + 100 }
+
+  const click = action => page.locator('[data-act="' + action + '"]').first().click()
+  const floorPill = overlay.locator('#overlayFloorPill')
+  const upper = { ...shot, x: 0, y: 36.5, z: 0, time: shot.time + 200 }
+  const mall = { mode: 'pve', raid: { key: 'Interchange', stamp }, shot: upper, shots: [upper] }
+  await push(mall)
+  await overlay.locator('#overlayMapName').filter({ hasText: maps.interchange.name }).waitFor()
+  await floorPill.filter({ hasText: '二层' }).waitFor()
+  await click('floor')
+  await click('level:0')
+  await floorPill.filter({ hasText: '地面层' }).waitFor()
+  await push(mall)
+  await overlay.waitForFunction(() => window.__statusLog.at(-1)?.data.raid?.key === 'Interchange')
+  assert.equal(await floorPill.innerText(), '地面层')
+  await click('maps')
+  await click('map:woods')
+  await overlay.locator('#overlayMapName').filter({ hasText: maps.woods.name }).waitFor()
+  await overlay.locator('#ovCoords').waitFor({ state: 'hidden' })
+  await click('position')
+  await page.fill('#shot', '-327, 15, 19')
+  await click('paste')
+  await overlay.locator('#ovCoords').filter({ hasText: 'X -327' }).waitFor()
+  await click('position')
+  await click('clearpos')
+  await overlay.locator('#ovCoords').waitFor({ state: 'hidden' })
+
+  const sent = { ...shot, time: shot.time + 300 }
   await push(current(sent))
-  await page.locator('#xyz').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
-  const sendPromise = page.locator('[data-act="send-overlay"]').first()
-  await sendPromise.click()
   await overlay.locator('#overlayMapName').filter({ hasText: maps[mapKey].name }).waitFor()
   await overlay.locator('#ovCoords').filter({ hasText: 'X -327' }).waitFor({ timeout: 2000 })
-  await overlay.waitForTimeout(120)
-  const sentScale = Number(await overlay.locator('#markers').evaluate((el) => el.style.getPropertyValue('--marker-scale')))
-  assert.ok(sentScale > 1, `explicit send-overlay with active position should keep zoomed focus (${sentScale})`)
-  await follow(true)
-  await page.locator('[data-act="tab:exits"]').click()
+  await click('tab:exits')
   await page.locator('#panel [data-act="exit:17"]').click()
-  await sendPromise.click()
   const destination = overlay.locator('#markers .destination')
   await destination.filter({ hasText: 'ZB-1011' }).waitFor({ timeout: 2000 })
   assert.match(await overlay.innerText('#ovCoords'), /X -327/)
@@ -295,7 +301,7 @@ try {
   await overlay.locator('#ovCoords').waitFor({ state: 'hidden', timeout: 2000 })
   assert.equal(await page.locator('#markers .you').count(), 0)
   // An explicit exit selection is useful after a raid, its old automatic marker is not.
-  await page.evaluate((focusAt) => window.tarkovGuide.sendToOverlay({
+  await page.evaluate((focusAt) => window.tarkovGuide.syncOverlayContext({
     map: 'customs', focusExit: 17, focusAt, position: { automatic: true, at: [-327, 19], xyz: 'X -327' },
     trail: [{ at: [-327, 19], time: Date.now() }],
   }), maps.customs.exits[17].at)
@@ -327,6 +333,14 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
   }
   await reset()
   await overlay.locator('[data-edge=se]').waitFor()
+  assert.equal(await overlay.locator('[data-ov=larger], [data-ov=smaller]').count(), 0)
+  for (const edge of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
+    const cursor = await overlay.locator('[data-edge=' + edge + ']').evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return getComputedStyle(document.elementFromPoint(x + width / 2, y + height / 2)).cursor
+    })
+    assert.equal(cursor, edge + '-resize')
+  }
   const original = (await getNativeOverlay()).bounds
   const nw = await drag('[data-edge=nw]', 32, 24)
   near(nw.x, original.x + 32)
@@ -339,10 +353,10 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
   const min = await drag('[data-edge=se]', -260, -220)
   near(min.width, 260)
   near(min.height, 220)
-  await overlay.locator('[data-ov=larger]').click()
-  near((await getNativeOverlay()).bounds.width, 320)
-  await overlay.locator('[data-ov=smaller]').click()
-  near((await getNativeOverlay()).bounds.width, 260)
+  const wider = await drag('[data-edge=w]', -60, 0)
+  near(wider.width, 320)
+  near(wider.x + wider.width, min.x + min.width)
+  near((await drag('[data-edge=w]', 60, 0)).width, 260)
   const resized = await drag('[data-edge=se]', 120, 100)
   near(resized.width, 380)
   near(resized.height, 320)
@@ -355,7 +369,7 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
   assert.equal(saved.height, 320)
 
   const point = { map: 'ground-zero', at: [80, 125], title: '任务 <img src=x>', info: '检查站点 · 高度 25.5 m', note: 'private' }
-  const send = (snapshot) => page.evaluate((data) => window.tarkovGuide.sendToOverlay(data), snapshot)
+  const send = (snapshot) => page.evaluate((data) => window.tarkovGuide.syncOverlayContext(data), snapshot)
   await send({ map: point.map, focusAt: point.at, quests: [point], layers: { tasks: true, exits: true } })
   const flag = overlay.locator('button.quest')
   await flag.waitFor({ timeout: 3000 })
@@ -364,8 +378,8 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
     const api = window.tarkovOverlay
     const req = { kind: 'quest', map: 'ground-zero', index: 0, y: 100 }
     return Promise.all([api.detail({ ...req, url: 'https://example.org' }), api.detail({ ...req, index: -1 }),
-      api.detail({ ...req, map: 'customs' }), api.startDrag('invalid'), api.sizeStep(99)])
-  }), [false, false, false, false, false])
+      api.detail({ ...req, map: 'customs' }), api.startDrag('invalid')])
+  }), [false, false, false, false])
   const open = async (button) => {
     const [panel] = await Promise.all([
       electronApp.waitForEvent('window', { timeout: 4000 }),
@@ -491,8 +505,8 @@ async function verifyOverlayInteractions(overlay, getNativeOverlay) {
   assert.equal(await exit.evaluate((el) => getComputedStyle(el).pointerEvents), 'none')
   assert.deepEqual(await overlay.evaluate(() => {
     const api = window.tarkovOverlay
-    return Promise.all([api.startDrag('se'), api.sizeStep(1), api.detail({ kind: 'exit', map: 'ground-zero', index: 0, y: 1 })])
-  }), [false, false, false])
+    return Promise.all([api.startDrag('se'), api.detail({ kind: 'exit', map: 'ground-zero', index: 0, y: 1 })])
+  }), [false, false])
   await reset()
   await overlay.locator('#ovLockBanner').waitFor({ state: 'hidden' })
   // The story exit is synthesized by the shared canvas, not in maps.json.

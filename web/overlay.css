@@ -172,11 +172,6 @@ body {
   box-shadow: 0 0 0 3px var(--ov-gold-soft);
 }
 
-.ov-btn.is-active {
-  color: var(--ov-mint);
-  background: #1a332b;
-  border-color: #356957;
-}
 
 .ov-btn.is-locked {
   color: var(--ov-gold);
@@ -618,25 +613,7 @@ button.marker:focus-visible {
   }
 }
 
-.ov-size {
-  display: flex;
-  border: 1px solid var(--ov-line-strong);
-  border-radius: 5px;
-  background: var(--ov-surface);
-  box-shadow: var(--ov-shadow);
-  overflow: hidden;
-  pointer-events: auto;
-}
-
-.ov-size .ov-btn {
-  color: var(--ov-gold);
-  border: none;
-  border-radius: 0;
-}
-.ov-size .ov-btn + .ov-btn {
-  border-left: 1px solid var(--ov-line);
-}
-.is-locked :is(.ov-size, #ovEdges) { display: none; }
+.is-locked #ovEdges { display: none; }
 
 #ovEdges > div {
   position: fixed;
@@ -645,14 +622,14 @@ button.marker:focus-visible {
   user-select: none;
 }
 
-[data-edge="n"], [data-edge="s"] { left: 0; right: 0; height: 5px; }
-[data-edge="w"], [data-edge="e"] { top: 0; bottom: 0; width: 5px; }
+[data-edge="n"], [data-edge="s"] { left: 0; right: 0; height: 7px; }
+[data-edge="w"], [data-edge="e"] { top: 0; bottom: 0; width: 8px; }
 [data-edge*="w"] { left: 0; }
 [data-edge*="e"] { right: 0; }
 [data-edge*="n"] { top: 0; }
 [data-edge*="s"] { bottom: 0; }
 
-#ovEdges .corner { width: 9px; height: 9px; }
+#ovEdges .corner { width: 14px; height: 14px; }
 #ovEdges [data-edge="se"] {
   width: 22px;
   height: 22px;
@@ -665,14 +642,17 @@ button.marker:focus-visible {
   clip-path: polygon(100% 15%, 100% 100%, 15% 100%);
   pointer-events: none;
 }
-#ovEdges > div:hover { background-color: var(--ov-gold-soft); }
+#ovEdges > div:is(:hover, .dragging) { background-color: var(--ov-gold-soft); }
 
 @media (max-width: 410px) {
   .ov-opacity input {
     width: 36px;
   }
   .overlay-floor-pill {
-    display: none;
+    max-width: 60px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline: 3px;
   }
 }
 
@@ -704,7 +684,6 @@ button.marker:focus-visible {
 }
 
 @media (max-width: 320px) {
-  #ovFloorBtn span,
   .overlay-dot,
   .ov-opacity output {
     display: none;
@@ -735,9 +714,5 @@ button.marker:focus-visible {
   .ov-zoom .ov-btn {
     width: 26px;
     height: 26px;
-  }
-  .ov-size .ov-btn {
-    min-width: 24px;
-    height: 24px;
   }
 }

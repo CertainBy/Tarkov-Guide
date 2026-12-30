@@ -2,6 +2,7 @@ import { createProgressStorage } from './progress-storage.js'
 import { desktopDefaults } from './desktop-defaults.js'
 import { createTaskManual } from './task-manual.js'
 import { storyTasks } from './story-tasks.js'
+import { taskLog } from './story-log.js'
 import { journalTasks, mapTaskGroups, taskIndex } from './task-book.js'
 import { createSettingsView, cleanupOption } from './settings-view.js'
 import { createTaskProgress } from './task-progress.js'
@@ -13,6 +14,7 @@ import { createGuideGallery } from './guide-gallery.js'
 import { getTaskWalkthrough, normalizeTaskWalkthroughs } from './task-walkthroughs.js'
 import { referenceView } from './reference-view.js'
 import { folderControls, logFolderControls } from './folder-controls.js'
+import { createTutorial } from './tutorial.js'
 import {
   FLOOR_NAMES,
   SELF_LEGEND_SVG,
@@ -167,7 +169,13 @@ function setSaveError(message) {
   if (dlg.open && $('desktopPrefsBox')) settings()
 }
 const status = (id) => statusOf(state, id)
-const statusNames = { idle: '未接取', active: '进行中', done: '已完成', failed: '失败' }
+const questStates = { idle: '未接取', active: '进行中', done: '已完成', failed: '失败' }
+const manualStates = { ...questStates, idle: '未记录' }
+const inferredStates = { ...manualStates, active: '进行中（推断）' }
+const statusNames = t => {
+  if (t.logId && !state.manual[t.id]?.status && taskLog(state.log, t.id)?.inferredFrom) return inferredStates
+  return t.logId || t.manualOnly ? manualStates : questStates
+}
 const manual = (id) => (state.manual[id] ??= { ticks: {} })
 const allTasks = () => journalTasks(state, byId)
 const task = (id) => byId.get(id) || allTasks().find((t) => t.id === id)
@@ -187,7 +195,7 @@ let focusExit = -1,
   requestId = 0,
   toastTimer
 const current = () => maps[key]
-const folders = folderControls({ $, btn, icon, esc, sync, bridge })
+const folders = folderControls({ $, btn, icon, esc, sync, bridge, onBusyChange: updateShotDialog })
 const logFoldersUi = logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridge })
 const reference = referenceView({
   $,
@@ -441,6 +449,7 @@ function topbar() {
       '任务',
       '<span class="badge">' + allTasks().filter((t) => status(t.id) === 'active').length + '</span>',
     ) +
+    nav('task-tree', 'waypoints', '任务树', '任务树') +
     nav('market', 'coins', '物品价值', '估价') +
     nav('equipment', 'shield', '弹药与护甲', '装备')
   $('settings').innerHTML = icon('settings', 20)
@@ -535,7 +544,7 @@ function left() {
     const rows = (list) => list.map((t) => btn(
       'detail:' + t.id,
       '<div><strong>' + esc(t.name) + '</strong><small>' +
-        esc(t.trader) + ' · ' + statusNames[status(t.id)] +
+        esc(t.trader) + ' · ' + statusNames(t)[status(t.id)] +
         (t.goals.length ? ' · ' + count(t) + ' / ' + t.goals.length : '') +
         '</small></div>' + icon(pinned(t) ? 'pin' : 'chevron-right', 17),
       'row',
@@ -618,7 +627,7 @@ function collectMapQuests({ targetMap } = {}) {
   }
   return list
 }
-function buildOverlaySnapshot({ explicit = false, focusAt = null, focusZoom = null } = {}) {
+function buildOverlaySnapshot() {
   return {
     map: key,
     floor,
@@ -628,22 +637,22 @@ function buildOverlaySnapshot({ explicit = false, focusAt = null, focusZoom = nu
     trail: mapSession.trail,
     layers: { ...state.layers },
     locate: { ...state.locate },
-    quests: collectMapQuests(),
-    explicit,
-    focusAt,
-    focusZoom,
+    quests: collectMapQuests({ targetMap: key }),
   }
 }
-let overlaySyncTimer = null
+let overlaySyncQueued = false
 function sendOverlayContext() {
   if (!initialized || typeof bridge.syncOverlayContext !== 'function') return
-  clearTimeout(overlaySyncTimer)
   void bridge.syncOverlayContext(buildOverlaySnapshot()).catch(() => {})
 }
 function scheduleOverlayContextSync() {
-  if (!initialized) return
-  clearTimeout(overlaySyncTimer)
-  overlaySyncTimer = setTimeout(sendOverlayContext, 60)
+  if (!initialized || overlaySyncQueued) return
+  // Coalesce a map switch and its first fix without relying on a hidden window's timers.
+  overlaySyncQueued = true
+  queueMicrotask(() => {
+    overlaySyncQueued = false
+    sendOverlayContext()
+  })
 }
 function updateTaskFilter() {
   const only = desktopPrefs.pinnedTasksOnly
@@ -677,12 +686,6 @@ function mapTools() {
           'floating',
         )
       : '') +
-    btn(
-      'send-overlay',
-      icon('picture-in-picture-2', 16) + '发到小窗',
-      'floating send-overlay-btn',
-      '将当前地图、楼层与标记发送到置顶悬浮小窗',
-    ) +
     '<span id="taskFilterHint" role="status" hidden></span>' +
     '</div>' +
     '<div class="compass" style="--angle:' +
@@ -961,10 +964,12 @@ function renderLocateToggles() {
     .join('') + cleanupOption(btn, icon, desktopPrefs.autoDeleteScreenshots)
 }
 function updateShotDialog() {
-  if (!dlg.open || !$('shotStatus')) return
+  if (!dlg.open || !$('shotFolders')) return
+  folders.update(result)
+  quickStart.updateScreenshots(result)
+  if (!$('shotStatus')) return
   const status = current().name + ' · ' + shotStatus()
   if ($('shotStatus').textContent !== status) $('shotStatus').textContent = status
-  folders.update(result)
   renderLocateToggles()
   const report = result?.cleanupStatus
   $('cleanupStatus').textContent = report && desktopPrefs.autoDeleteScreenshots
@@ -978,7 +983,7 @@ function locateDialog() {
     '<p>进战局后按游戏内截图键，新截图生成后会立刻更新位置（每 5 秒兜底检查一次）。蓝点标出拍照点，带视角数据时尖角指向朝向，连续截图会自动连成轨迹。</p>' +
       '<div class="shot-info"><div class="shot-title">' +
       icon('locate-fixed') +
-      '<strong id="shotStatus" role="status"></strong></div><div id="shotFolders"></div></div>' +
+      '<strong id="shotStatus" role="status"></strong></div>' + folders.statusHtml + '</div>' +
       folders.html +
       '<p class="muted">请选择游戏原图目录；第三方或系统截图不含坐标。程序也会同时扫描游戏默认截图目录。</p>' +
       '<p class="muted">这里只设置截图目录；要指定游戏日志目录，请前往 ' +
@@ -1082,6 +1087,7 @@ const mapActions = {
   tab(id) {
     tab = id
     focusExit = -1
+    scheduleOverlayContextSync()
     left()
     $('panel').scrollTop = 0
     paint()
@@ -1089,6 +1095,7 @@ const mapActions = {
   side(id) {
     side = id
     focusExit = -1
+    scheduleOverlayContextSync()
     left()
     paint()
   },
@@ -1097,6 +1104,7 @@ const mapActions = {
     focusExit = +id
     const e = current().exits[focusExit]
     if (e.side !== 'shared') side = e.side
+    scheduleOverlayContextSync()
     left()
     center(e.at)
     $('panel').querySelector('.chosen')?.scrollIntoView({ block: 'nearest' })
@@ -1202,41 +1210,10 @@ const mapActions = {
   },
 }
 
-const introTopics = {
-  maps: ['点地图名切换地图。选中撤离点，就能看到位置和撤离条件。', '选择地图'],
-  position: ['在游戏里按截图键，蓝点会标出截图时的位置。没看到蓝点？先检查截图目录。', '设置截图目录'],
-  tasks: ['在任务详情点「固定到本局」，再勾选地图上的「只看固定任务」，小窗也会同步。', '打开任务手册'],
-}
-let introTopic = 'maps'
-function quickStart(action) {
-  const panel = $('quickStart')
-  if (action === 'skip' || action === 'done') {
-    panel.hidden = true
-    $('area').focus()
-    return
-  }
-  if (action === 'try') return dispatch(introTopic)
-  const restart = action === 'open'
-  if (restart) {
-    introTopic = 'maps'
-    if (dlg.open) dlg.close()
-    $('panel').scrollTop = 0
-  }
-  if (Object.hasOwn(introTopics, action)) introTopic = action
-  panel.hidden = false
-  for (const button of panel.querySelectorAll('.segment button')) {
-    const active = button.dataset.act === 'intro:' + introTopic
-    button.classList.toggle('active', active)
-    button.setAttribute('aria-pressed', String(active))
-    if (active && restart) button.focus()
-  }
-  const [tip, link] = introTopics[introTopic]
-  $('quickTip').textContent = tip
-  panel.querySelector('[data-act="intro:try"]').innerHTML = link + icon('arrow-right', 14)
-}
+const quickStart = createTutorial({ $, btn, esc, dlg, modal, folders, updateShotDialog })
 
 const appActions = {
-  close: () => dlg.close(),
+  close: () => dlg.requestClose(),
   'refresh-task-logs': manualRefreshTaskLogs,
   'update-task-catalog': triggerTaskCatalogUpdate,
   'reset-task-catalog': triggerTaskCatalogReset,
@@ -1249,15 +1226,6 @@ const appActions = {
     if (dlg.open && $('desktopPrefsBox')) settings()
     toast(overlayVisible ? '已打开悬浮地图小窗' : '已隐藏悬浮地图小窗')
   },
-  async 'send-overlay'() {
-    const focusAt = current().exits[focusExit]?.at ?? mapSession.position?.at ?? null
-    const res = await bridge.sendToOverlay?.(
-      buildOverlaySnapshot({ explicit: true, focusAt, focusZoom: focusAt ? 1.45 : null }),
-    )
-    if (typeof res?.visible === 'boolean') overlayVisible = res.visible
-    updateOverlayButton()
-    toast('已发送到悬浮小窗')
-  },
   follow() {
     state.follow = !state.follow
     save()
@@ -1268,7 +1236,7 @@ const appActions = {
 function dispatch(a, triggerEl = null) {
   const [cmd, ...params] = a.split(':')
   const [id, arg] = params
-  if (cmd === 'intro') return quickStart(id)
+  if (cmd === 'intro') return quickStart.action(id)
   if (cmd === 'open-guide') return gallery.openGuide(triggerEl, { bubbleQuest, expanded: taskManual.expanded })
   if (cmd === 'retry-guide-img') return gallery.retry(triggerEl)
   if (!lightbox.open && !(cmd === 'pref' && id === 'onlineTaskGuides')) hideBubble()
@@ -1292,16 +1260,13 @@ document.addEventListener('click', (e) => {
     else showBubble(mark)
   } else if (e.target === dlg) {
     const r = dlg.getBoundingClientRect()
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close()
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.requestClose()
   }
 })
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || lightbox.open) return
   if (dlg.open) return
-  if (e.key === 'Escape') {
-    if ($('quickStart').contains(document.activeElement)) quickStart('skip')
-    else hideBubble()
-  }
+  if (e.key === 'Escape') hideBubble()
 })
 function applyTaskEventsFrom(data, { forceTasks, feedbackSource }) {
   const { changed, pendingChanged, feedback } = taskProgress.observe(state, data, {
@@ -1486,7 +1451,7 @@ initialized = true
 setMap(key, false)
 topbar()
 if (boot?.prefs?.firstRun && !desktopPrefs.quickStartSeen && !boot.state && !boot.corruptBackup && !boot.readError) {
-  quickStart('maps')
+  quickStart.action('open')
   void bridge.updatePrefs({ quickStartSeen: true }).catch(() => toast('未能保存引导设置。'))
 }
 if (queuedCatalog) {

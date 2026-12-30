@@ -10,7 +10,6 @@ export function overlayPrefs(prefs, hotkeys) {
   return {
     overlayOpacity: prefs.overlayOpacity,
     overlayClickThrough: prefs.overlayClickThrough,
-    overlayFollowRaid: prefs.overlayFollowRaid,
     overlayHotkey: hotkeys.overlay?.registered ? hotkeys.overlay.hotkey : '',
     overlayLockHotkey: hotkeys.overlayLock?.registered ? hotkeys.overlayLock.hotkey : '',
   }

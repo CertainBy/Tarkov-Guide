@@ -16,24 +16,6 @@
         <span class="overlay-floor-pill" id="overlayFloorPill" hidden></span>
       </div>
       <div class="overlay-controls" id="overlayControls">
-        <button
-          type="button"
-          class="ov-btn"
-          id="ovFloorBtn"
-          data-ov="floor-next"
-          title="切换楼层"
-          aria-label="切换楼层"
-          hidden
-        ></button>
-        <button
-          type="button"
-          class="ov-btn"
-          id="ovFollowBtn"
-          data-ov="toggle-follow"
-          title="战局自动跟随"
-          aria-label="切换战局跟随"
-          aria-pressed="true"
-        ></button>
         <label class="ov-opacity" title="调节悬浮窗透明度 (50%–100%)">
           <input
             id="ovOpacity"
@@ -87,16 +69,12 @@
           <path fill="#83928d" d="M12 37 22 22 12 26 2 22Z" />
         </svg>
       </div>
-      <div class="ov-zoom" id="ovZoom">
+      <div class="ov-zoom" id="ovZoom" role="group" aria-label="缩放地图">
         <button type="button" class="ov-btn" data-ov="fit" title="适应窗口" aria-label="适应窗口"></button>
-        <button type="button" class="ov-btn" data-ov="zoom-in" title="放大" aria-label="放大"></button>
-        <button type="button" class="ov-btn" data-ov="zoom-out" title="缩小" aria-label="缩小"></button>
+        <button type="button" class="ov-btn" data-ov="zoom-in" title="放大地图" aria-label="放大地图"></button>
+        <button type="button" class="ov-btn" data-ov="zoom-out" title="缩小地图" aria-label="缩小地图"></button>
       </div>
       <div class="ov-hud-bottom">
-        <div class="ov-size" aria-label="调整窗口大小" role="group">
-          <button type="button" class="ov-btn" data-ov="smaller" title="缩小窗口" aria-label="缩小窗口"></button>
-          <button type="button" class="ov-btn" data-ov="larger" title="放大窗口" aria-label="放大窗口"></button>
-        </div>
         <output id="ovCoords" class="ov-coords" hidden></output>
         <span id="scale" class="ov-scale"></span>
       </div>

@@ -1,3 +1,6 @@
+const conditionNames = new Map([['complete', '已完成'], ['active', '进行中'], ['failed', '已失败']])
+export const conditionText = states => states.map(s => conditionNames.get(s) ?? s).join('或')
+
 const repeatable = {
   '616041eb031af660100c9967': '重复任务 · 探索',
   '61604635c725987e815b1a46': '重复任务 · 寻找并上交',
@@ -5,19 +8,23 @@ const repeatable = {
 
 export function taskIndex(catalog, stories) {
   const byId = new Map()
+  const chapters = new Set(stories.map(t => t.logId).filter(Boolean))
   const guidingHand = (t) => /^the guiding hand$/i.test(t.en?.trim())
   const hasLocalEdition = stories.some(guidingHand)
   for (const t of catalog) {
-    if (hasLocalEdition && guidingHand(t)) continue
+    if (chapters.has(t.id) || (hasLocalEdition && guidingHand(t))) continue
     byId.set(t.id, t)
   }
-  for (const t of stories) byId.set(t.id, { ...t, manualOnly: true })
+  for (const t of stories) byId.set(t.id, { ...t, manualOnly: !t.logId })
   return byId
 }
 
 export function journalTasks(state, byId) {
   // Keep entries addressable if a catalog update temporarily drops a task.
-  const ids = new Set([...Object.keys(state.log), ...state.pins, ...Object.keys(state.manual)])
+  const ids = new Set(Object.keys(state.log))
+  for (const t of byId.values()) if (t.logId) ids.delete(t.logId)
+  for (const id of state.pins) ids.add(id)
+  for (const id of Object.keys(state.manual)) ids.add(id)
   for (const task of state.custom) ids.delete(task.id)
   const missing = []
   for (const id of ids) {

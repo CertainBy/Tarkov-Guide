@@ -33,7 +33,6 @@ const api = Object.freeze({
   checkUpdate: () => ipcRenderer.invoke('guide:check-update'),
   readLicense: (name) => ipcRenderer.invoke('guide:read-license', name),
   toggleOverlay: () => ipcRenderer.invoke('guide:overlay-toggle'),
-  sendToOverlay: (snapshot) => ipcRenderer.invoke('guide:overlay-send', snapshot),
   syncOverlayContext: (snapshot) => ipcRenderer.invoke('guide:overlay-sync-context', snapshot),
   resetOverlayBounds: () => ipcRenderer.invoke('guide:overlay-reset-bounds'),
   onOverlayStateChanged: (listener) => listen('guide:overlay-state-changed', listener),

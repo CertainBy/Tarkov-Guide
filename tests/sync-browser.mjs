@@ -87,7 +87,8 @@ const bundleHash = createHash('sha256')
     const tTask1 = localStamp(new Date(Date.now() + 100))
     const logStart = Date.now()
     writeFileSync(noteLogPath, noteLine(tTask1, 10, firstTask.id))
-    await page.locator('#navigation .badge').filter({ hasText: /^1$/ }).waitFor({ timeout: 1500 })
+    // First in Line also proves the Therapist conversation in Tour.
+    await page.locator('#navigation .badge').filter({ hasText: /^2$/ }).waitFor({ timeout: 1500 })
     assert.ok(Date.now() - logStart < 1500, 'auto task log sync should update < 1500ms via watcher')
 
     // 1d-2. Editing #note while task completes in background must NOT allow stale Complete button to reopen task
@@ -97,7 +98,7 @@ const bundleHash = createHash('sha256')
     await page.locator('#note').fill('正在编辑笔记')
     const tTask1Done = localStamp(new Date(Date.now() + 150))
     writeFileSync(noteLogPath, noteLine(tTask1, 10, firstTask.id) + noteLine(tTask1Done, 12, firstTask.id))
-    await page.locator('#navigation .badge').filter({ hasText: /^0$/ }).waitFor({ timeout: 1500 })
+    await page.locator('#navigation .badge').filter({ hasText: /^1$/ }).waitFor({ timeout: 1500 })
     // #note keeps focus and text while editing
     assert.equal(await page.inputValue('#note'), '正在编辑笔记')
     // Blurring #note refreshes detail to show done state and button changes to "改回进行中"
@@ -112,7 +113,7 @@ const bundleHash = createHash('sha256')
         noteLine(tTask1Done, 12, firstTask.id) +
         noteLine(tTask1Active, 10, firstTask.id),
     )
-    await page.locator('#navigation .badge').filter({ hasText: /^1$/ }).waitFor({ timeout: 1500 })
+    await page.locator('#navigation .badge').filter({ hasText: /^2$/ }).waitFor({ timeout: 1500 })
     await page.locator('#dialog [data-act="backlist"]').click()
 
     // 1e. Switch to Manual mode in Task Manual -> persists to window.json, preserves focus/DOM without clobbering
@@ -131,7 +132,7 @@ const bundleHash = createHash('sha256')
         noteLine(tTask2, 10, secondTask.id),
     )
     await page.locator('#taskSyncLogBtn .pending-dot:not([hidden])').waitFor({ timeout: 1500 })
-    assert.equal(await page.locator('#navigation .badge').innerText(), '1', 'manual mode must not auto-merge new tasks')
+    assert.equal(await page.locator('#navigation .badge').innerText(), '2', 'manual mode must not auto-merge new tasks')
 
     // Isolation check: screenshot STILL updates in < 1500ms even while task log sync is Manual!
     await page.locator('#dialog [data-act="close"]').click()
@@ -139,7 +140,7 @@ const bundleHash = createHash('sha256')
     writeFileSync(join(game, shotName('-252, 15, -37_0, 0.707, 0, 0.707_1.png')), '')
     await page.locator('#xyz').filter({ hasText: 'X -252' }).waitFor({ timeout: 1500 })
     assert.ok(Date.now() - isoStart < 1500, 'screenshot positioning must stay < 1500ms in manual task mode')
-    assert.equal(await page.locator('#navigation .badge').innerText(), '1', 'screenshot sync must not auto-merge tasks in manual mode')
+    assert.equal(await page.locator('#navigation .badge').innerText(), '2', 'screenshot sync must not auto-merge tasks in manual mode')
 
     // Folder changes refresh the source, raid and pending count, never consume pending tasks.
     const otherLogs = join(guide.root, 'other', 'Logs')
@@ -151,7 +152,7 @@ const bundleHash = createHash('sha256')
     const folderAction = async (action, message, path) => {
       await page.locator('[data-act="logfolder:' + action + '"]').click()
       await page.locator('#logFolderHint').filter({ hasText: message }).waitFor({ timeout: 3000 })
-      assert.equal(await page.locator('#navigation .badge').innerText(), '1', action + ' merged pending tasks')
+      assert.equal(await page.locator('#navigation .badge').innerText(), '2', action + ' merged pending tasks')
       await page.locator('#logFolderRow').filter({ hasText: path }).waitFor({ timeout: 3000 })
       assert.ok(await page.locator('#settingsTaskLogBtn .pending-dot').isVisible())
     }
@@ -171,7 +172,7 @@ const bundleHash = createHash('sha256')
     await page.locator('[data-act="tasks"]').first().click()
     await page.locator('#taskSyncLogBtn').click()
     await page.locator('#taskSyncStatus').filter({ hasText: '已同步 1 项任务进度' }).waitFor({ timeout: 3000 })
-    assert.equal(await page.locator('#navigation .badge').innerText(), '2')
+    assert.equal(await page.locator('#navigation .badge').innerText(), '3')
     await page.locator('#taskSyncLogBtn').click()
     await page.locator('#taskSyncStatus').filter({ hasText: '任务进度已是最新' }).waitFor({ timeout: 3000 })
 
@@ -188,13 +189,13 @@ const bundleHash = createHash('sha256')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.locator('#navigation .badge').waitFor({ timeout: 5000 })
     await sleep(600)
-    assert.equal(await page.locator('#navigation .badge').innerText(), '2', 'reload must not replay startup sync in manual mode')
+    assert.equal(await page.locator('#navigation .badge').innerText(), '3', 'reload must not replay startup sync in manual mode')
 
     // Quick refresh from sidebar 「本局任务」 merges the 3rd task
     await page.locator('[data-act="tab:goals"]').click()
     await page.locator('[data-act="refresh-task-logs:sidebar"] .pending-dot').waitFor({ timeout: 1500 })
     await page.locator('[data-act="refresh-task-logs:sidebar"]').click()
-    await page.locator('#navigation .badge').filter({ hasText: /^3$/ }).waitFor({ timeout: 3000 })
+    await page.locator('#navigation .badge').filter({ hasText: /^4$/ }).waitFor({ timeout: 3000 })
 
     // 1f. Online Task Catalog: failure keeps local data, success hot-swaps Task Manual + Stock + Market (both quest-only & shared items!) + history back + concurrent reset
     const newItemId = '699999999999999999999999'
@@ -358,8 +359,8 @@ const bundleHash = createHash('sha256')
     const errors = []
     guide.page.on('pageerror', (e) => errors.push(e.message))
 
-    // Startup syncs ONCE even in Manual mode -> badge = 1
-    await guide.page.locator('#navigation .badge').filter({ hasText: /^1$/ }).waitFor({ timeout: 5000 })
+    // One startup notification contributes First in Line and Tour.
+    await guide.page.locator('#navigation .badge').filter({ hasText: /^2$/ }).waitFor({ timeout: 5000 })
 
     // Subsequent runtime task event does NOT auto-merge in Manual mode
     const t1 = localStamp(new Date(Date.now() + 100))
@@ -386,7 +387,7 @@ const bundleHash = createHash('sha256')
     assert.deepEqual(Object.keys(latest.data).sort(), ['mode', 'raid', 'shot', 'shots'])
     assert.equal(
       await guide.page.locator('#navigation .badge').innerText(),
-      '1',
+      '2',
       'manual mode must not merge second task during fallback poll',
     )
     assert.deepEqual(errors, [])

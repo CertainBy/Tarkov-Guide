@@ -661,7 +661,7 @@ test('overlay preferences preserve legacy settings, clamp dimensions and opacity
   assert.deepEqual(changed.overlayBounds, { x: -120, y: 80, width: 260, height: 220 })
   assert.equal(changed.overlayOpacity, 0.88)
   assert.equal(changed.overlayClickThrough, true)
-  assert.equal(changed.overlayFollowRaid, false)
+  assert.equal(Object.hasOwn(changed, 'overlayFollowRaid'), false)
   assert.equal(changed.overlayHotkeyEnabled, false)
   assert.equal(changed.overlayHotkey, 'Alt+N')
   assert.equal(changed.overlayLockHotkey, 'Ctrl+Shift+L')

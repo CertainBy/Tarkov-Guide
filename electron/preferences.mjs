@@ -56,7 +56,7 @@ export function createPreferences({ file, actions, onChange, testHooks }) {
         return fail('已启用的快捷键不能重复，请为主窗口、悬浮小窗和鼠标穿透设置不同组合键。')
       }
     }
-    const overlayChanged = keysChanged || ['overlayOpacity', 'overlayClickThrough', 'overlayFollowRaid'].some(changed)
+    const overlayChanged = keysChanged || ['overlayOpacity', 'overlayClickThrough'].some(changed)
     persist(next)
     if (keysChanged) register()
     onChange(next, overlayChanged)

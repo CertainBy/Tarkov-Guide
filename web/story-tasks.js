@@ -1,6 +1,6 @@
 // PvE, 1.4.0.0. Sources and scope in docs/story-sources.md.
 // The suffixes are persistent local keys, independent of display order and game IDs.
-const taskId = (code) => 'manual-ef70-0001-' + code
+import { storyId as taskId, chapterTemplates } from './story-log.js'
 function task(code, { source, goals, needs = [], category = 'story', ...fields }) {
   const id = taskId(code)
   return {
@@ -8,7 +8,8 @@ function task(code, { source, goals, needs = [], category = 'story', ...fields }
     trader: category === 'story' ? '主线剧情' : 'Jaeger',
     level: 0,
     mapScope: fields.maps.length ? 'specific' : 'general',
-    wikiLink: source.startsWith('https://') ? source : 'https://www.eftarkov.com/storyline/' + source,
+    ...(category === 'story' && { logId: chapterTemplates.get(id) }),
+    wikiLink: source || 'https://www.eftarkov.com/storyline/' + chapterTemplates.get(id),
     needs: needs.map(taskId),
     ...fields,
     goals: goals.map(([key, name, n = 1, optional = false]) => ({
@@ -18,23 +19,26 @@ function task(code, { source, goals, needs = [], category = 'story', ...fields }
 }
 
 const tour = task('01', {
-  name: '塔科夫之旅', en: 'Tour', source: '68cbd33676fe74b1e80bfd91',
+  name: '塔科夫之旅', en: 'Tour',
   description: '从中心区脱身，逐一与商人接头，找出逃离塔科夫的路线。交给 Mechanic 武器后就能开始调查坠机，港口通话后可检查 Jaeger 的新委托。',
   requirements: ['完成开局新手教程后开始。', '进入实验室前准备 TerraGroup 实验室门禁卡。'],
   maps: ['ground-zero', 'streets-of-tarkov', 'interchange', 'customs', 'factory', 'woods', 'shoreline', 'reserve', 'lighthouse', 'the-lab'],
   goals: [
-    ['01', '从中心区撤离，找 Therapist 交谈'],
+    ['01', '从中心区撤离'],
+    ['14', '与 Therapist 交谈'],
     ['02', '向 Therapist 支付 25 万卢布，解锁塔科夫街区'],
-    ['03', '找 Ragman 接下立交桥侦察任务'],
+    ['03', '与 Ragman 交谈，了解立交桥侦察任务'],
     ['04', '从立交桥幸存撤离或进入该图 3 次，再向 Ragman 汇报'],
-    ['05', '与 Skier 交谈，上交战局中找到的建筑材料', 5],
+    ['15', '与 Skier 交谈'],
+    ['05', '交给 Skier 战局中找到的建筑材料', 5],
     ['06', '从海关幸存撤离或进入该图 3 次'],
-    ['07', '与 Mechanic 交谈，上交战局中找到的任意武器', 2],
+    ['16', '与 Mechanic 交谈'],
+    ['07', '交给 Mechanic 战局中找到的任意武器', 2],
     ['08', '从工厂幸存撤离或进入该图 3 次'],
     ['09', '再找 Skier，在森林击杀任意目标', 3],
     ['0a', '从森林幸存撤离或进入该图 3 次'],
     ['0b', '在海岸线沿公路找到港口码头入口和岗楼'],
-    ['0c', '用对讲机联系港口守军，听完答复后离开警戒区'],
+    ['0c', '用对讲机联系港口守军（听完答复后请离开警戒区）'],
     ['0d', '从海岸线幸存撤离或进入该图 3 次'],
     ['0e', '交给 Prapor PMC 狗牌，解锁储备站', 5],
     ['0f', '向 Mechanic 支付 8,000 美元，解锁灯塔'],
@@ -46,7 +50,7 @@ const tour = task('01', {
 })
 
 const skies = task('02', {
-  name: '陨落星辰', en: 'Falling Skies', source: '68cbcdc4c964ab83cc0c928e',
+  name: '陨落星辰', en: 'Falling Skies',
   description: '追查森林坠机事件。最后对加固手提箱的处理会改变《门票》的取箱流程、部分结局代价和 Boreas 的运输条件。',
   needs: ['01'],
   requirements: ['《塔科夫之旅》进行到给 Mechanic 上交 2 把武器即可。', '向 Prapor 调查坠机时需要信任度 2 级。'],
@@ -74,7 +78,7 @@ const skies = task('02', {
 })
 
 const blue = task('03', {
-  name: '神秘蓝焰', en: 'Blue Fire', source: '68e784b7fa3f1fa3770094ba',
+  name: '神秘蓝焰', en: 'Blue Fire',
   description: '追查电磁脉冲和 1156 项目。先送检未知碎片，鉴定后再决定是否出售。邮车里的规格说明可作为主要证据。',
   requirements: ['阅读紧急情况部传单，可在森林救援营地或立交桥公路旁的救援帐篷寻找。', '准备录音机、实验室门禁卡和进入街区目标房间的钥匙。'],
   maps: ['woods', 'interchange', 'streets-of-tarkov', 'the-lab', 'ground-zero', 'lighthouse'],
@@ -95,7 +99,7 @@ const blue = task('03', {
 })
 
 const witness = task('04', {
-  name: '意外证人', en: 'Accidental Witness', source: '69052e18e680c2d3e3034d3a',
+  name: '意外证人', en: 'Accidental Witness',
   description: '沿科兹洛夫留下的信件追查一场伏击。最后的录音既是证物，也是完成调查的关键。',
   requirements: ['靠近海关三层宿舍外带血迹的白车。', '准备宿舍 110 钥匙、Zmeisky 巷 3 号公寓钥匙、Reshala 窝棚钥匙和录音机。'],
   maps: ['customs', 'streets-of-tarkov', 'shoreline'],
@@ -114,7 +118,7 @@ const witness = task('04', {
 })
 
 const maze = task('05', {
-  name: '探秘“迷宫”', en: 'The Labyrinth', source: '68e3a35002661eb2d30ce387',
+  name: '探秘“迷宫”', en: 'The Labyrinth',
   description: '为 Jaeger 追查失联的 BEAR 小队。离开迷宫并交付录音后，还要回海岸线寻找研究报告。',
   requirements: ['前往海岸线疗养院西楼地下室的迷宫转移点，准备 Knossos 设施钥匙。', '转移进入迷宫要消耗 Labrys 门禁卡，带好录音机。'],
   maps: ['shoreline', 'the-labyrinth'],
@@ -133,7 +137,7 @@ const maze = task('05', {
 })
 
 const unheard = task('06', {
-  name: '无名者', en: 'The Unheard', source: '6900927ab7d28358f80b9421',
+  name: '无名者', en: 'The Unheard',
   description: '追踪蓝冰催化剂的转运记录，查清 A.P. 的身份。工厂的测试报告和街区提及守望者的文件是两份独立的主要证据。',
   requirements: ['阅读关于“净化”的呓语纸条，可查中心区 TerraGroup 4 号办公室或街区 Cardinal 办公区。', '准备实验室门禁卡、TerraGroup 仓库钥匙卡、录音机及 1 级情报中心。'],
   maps: ['ground-zero', 'streets-of-tarkov', 'the-lab', 'factory', 'shoreline'],
@@ -155,7 +159,7 @@ const unheard = task('06', {
 })
 
 const eye = task('07', {
-  name: '他们已经来了', en: 'They Are Already Here', source: '6903d779fdfc4078740a4bd0',
+  name: '他们已经来了', en: 'They Are Already Here',
   description: '跟踪“世界之眼”符号找到 ARRS 站点。第二次进站先按桌下按钮回滚配置，再拔 U 盘。提前拔盘可能导致调查失败，失去本章证据。',
   requirements: ['可从海关宿舍 314 或储备站邪教房的“世界之眼”笔记入手。', '准备录音机、邪教房钥匙、工具套装、安全 U 盘和 1 级情报中心。'],
   maps: ['customs', 'reserve', 'lighthouse', 'streets-of-tarkov', 'woods', 'shoreline', 'interchange'],
@@ -180,7 +184,7 @@ const eye = task('07', {
 })
 
 const batya = task('08', {
-  name: 'Batya（老爹）', en: 'Batya', source: '68da36cf7cff54fc6109874a',
+  name: 'Batya（老爹）', en: 'Batya',
   description: '还原 BEAR 特种小队 Bogatyr 遭遇伏击的经过，设法联系 Voevoda。臂章、狗牌、护身符、明信片和录音机要留给 Lightkeeper。',
   requirements: ['可先调查海关新加油站上方通讯塔旁的板房，寻找小队臂章。', '准备录音机、1 级工作台、3 级情报中心及面见 Lightkeeper 的权限。'],
   maps: ['customs', 'woods', 'reserve', 'lighthouse', 'interchange', 'shoreline'],
@@ -207,7 +211,7 @@ const batya = task('08', {
 })
 
 const boreas = task('09', {
-  name: 'Boreas（破冰船）', en: 'Boreas', source: '69d38381cea4b428690ea1d9',
+  name: 'Boreas（破冰船）', en: 'Boreas',
   description: '追踪求救信号，多次登上破冰船，取回档案并安排科学家撤离。Prapor 和 BTR 司机的条件取决于此前的任务选择，只做自己触发的分支。',
   requirements: [
     'PvE 可查看 Paradigm 航运海报，或用 3 级情报中心电台接收求救信号。',
@@ -232,6 +236,7 @@ const boreas = task('09', {
     ['0e', '返回 Mechanic 处取得剩余密码，再次登船开门，调查 C-1 舱室访问记录'],
     ['0f', '用 BBQ-S43 喷枪解冻舰桥顶部舱口，从船长遗体取得 C-1 门卡'],
     ['10', '搜查 C-1 舱室的工作区和架子，带出硬盘', 3],
+    ['1a', '请 Mechanic 帮忙解码破冰船上的硬盘'],
     ['11', '交给 Mechanic 战局中找到的 Ultralink 卫星通讯模块', 3],
     ['12', '上交战局中找到的 Memento 服务器内存', 4],
     ['13', '上交战局中找到的 IBX Gigachad 加密处理器', 2],
@@ -245,7 +250,7 @@ const boreas = task('09', {
 })
 
 const ticket = task('0a', {
-  name: '门票', en: 'The Ticket', source: '68da33fe00868edcb6025ac4',
+  name: '门票', en: 'The Ticket',
   description: '开箱后的三次答复决定结局，可能走向救星（Savior）、旧债沉疴（Debtor）、幸存者（Survivor）或陨落之人（Fallen）。游戏中的抉择不可撤回。这里的选择只作记录，标有路线的目标只勾选自己走的分支。',
   needs: ['02'],
   requirements: [

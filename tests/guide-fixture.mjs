@@ -14,6 +14,7 @@ export async function launchDesktopGuide({
   game,
   dataDir,
   userDataDir,
+  keepTutorial = false,
   entryPoint = appRoot,
   executablePath,
   extraEnv = {},
@@ -52,6 +53,9 @@ export async function launchDesktopGuide({
   const page = await electronApp.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await page.locator('#navigation button').first().waitFor({ timeout: 10000 })
+  if (!keepTutorial && await page.locator('#quickStart').isVisible()) {
+    await page.locator('[data-act="intro:skip"]').click()
+  }
 
   async function setViewport(w, h) {
     await electronApp.evaluate(

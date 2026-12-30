@@ -158,13 +158,12 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     })
   }
 
-  async function showOverlay(snapshot) {
+  async function showOverlay() {
     overlayWantVisible = true
     const target = createOverlayWindow()
     applyOverlayWindowPrefs()
     await waitForOverlayReady(target)
     if (overlayWantVisible && overlayWin === target && !target.isDestroyed()) {
-      if (snapshot) target.webContents.send('overlay:snapshot', snapshot)
       target.showInactive()
     }
     emitOverlayState()
@@ -196,18 +195,11 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
   }
 
   handleTrusted('guide:overlay-toggle', () => toggleOverlay())
-  handleTrusted('guide:overlay-send', async (_event, snapshot) => {
-    const clean = sanitizeOverlayContext(snapshot)
-    if (!clean) return { ok: false, error: '悬浮小窗地图数据无效。', ...overlayState() }
-    overlayContext = { ...clean, explicit: true }
-    await showOverlay(overlayContext)
-    return { ok: true, ...overlayState() }
-  })
   handleTrusted('guide:overlay-sync-context', (_event, snapshot) => {
     const clean = sanitizeOverlayContext(snapshot)
     if (!clean) return { ok: false }
     overlayContext = clean
-    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:snapshot', { ...overlayContext, explicit: false })
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.webContents.send('overlay:snapshot', overlayContext)
     return { ok: true }
   })
   handleTrusted('guide:overlay-reset-bounds', () => resetOverlayBounds())
@@ -217,11 +209,11 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     return { prefs: overlayPrefs(preferences.current, preferences.hotkeys), snapshot: overlayContext, statusEnvelope }
   })
   handleTrustedOverlay('overlay:prefs-update', (_event, partial) => {
-    if (!partial || typeof partial !== 'object' || Array.isArray(partial) || Object.keys(partial).some((key) => !['overlayOpacity', 'overlayClickThrough', 'overlayFollowRaid'].includes(key))) {
-      return { ok: false, error: '悬浮小窗只允许更新透明度、鼠标穿透和战局跟随设置。' }
+    if (!partial || typeof partial !== 'object' || Array.isArray(partial) || Object.keys(partial).some((key) => !['overlayOpacity', 'overlayClickThrough'].includes(key))) {
+      return { ok: false, error: '悬浮小窗只允许更新透明度和鼠标穿透设置。' }
     }
     if ('overlayOpacity' in partial && !Number.isFinite(partial.overlayOpacity)) return { ok: false, error: '透明度无效。' }
-    for (const key of ['overlayClickThrough', 'overlayFollowRaid']) if (key in partial && typeof partial[key] !== 'boolean') return { ok: false, error: '悬浮小窗设置无效。' }
+    if ('overlayClickThrough' in partial && typeof partial.overlayClickThrough !== 'boolean') return { ok: false, error: '悬浮小窗设置无效。' }
     const result = preferences.update(partial)
     if (!result.ok) return { ok: false, error: result.error }
     return { ok: true, prefs: overlayPrefs(preferences.current, preferences.hotkeys) }
@@ -261,13 +253,6 @@ export function createOverlay({ handleTrusted, preferences, statusStream, showAn
     } else {
       applyBounds(resizeOverlay(start, edge, dx, dy, area))
     }
-    return true
-  })
-  handleTrustedOverlay('overlay:size-step', (_event, step) => {
-    if (!canInteract() || drag || ![-1, 1].includes(step)) return false
-    const bounds = currentBounds()
-    const area = screen.getDisplayMatching(bounds).workArea
-    applyBounds(fitOverlay({ ...bounds, width: bounds.width + step * 60, height: bounds.height + step * 48 }, area))
     return true
   })
 

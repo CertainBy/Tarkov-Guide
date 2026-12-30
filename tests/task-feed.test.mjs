@@ -189,6 +189,9 @@ test('只将单一完成关系用于跳转，其余状态、等级、声望、�
   })
   const [result] = buildTaskCatalog(raw, { mapKeys }).tasks
   assert.deepEqual(result.needs, [])
+  assert.deepEqual(result.statusNeeds, [
+    { id: previous, states: ['active', 'complete'] }, { id: goalId, states: ['failed'] },
+  ])
   assert.equal(result.category, 'special')
   assert.deepEqual(result.requirements, [
     '前置状态 · 「第一步」进行中或已完成', '前置状态 · 「' + goalId + '」已失败',
@@ -468,6 +471,8 @@ test('缓存逐项校验任务、跨任务目标编号、地图坐标和物品�
     (c) => { c.items[itemId].name = ' ' },
     (c) => { c.items[itemId].en = '' },
     (_, task) => { task.needs = ['not-hex'] },
+    (_, task) => { task.statusNeeds = [{ id: 'bad', states: ['failed'] }] },
+    (_, task) => { task.statusNeeds = [{ id: goalId, states: [] }] },
     (_, task) => { task.wikiLink = 'https://user:pw@host/' },
     (_, task) => { task.wikiLink = null },
     (_, task) => { task.neededKeys = [] },

@@ -14,7 +14,6 @@ export const desktopDefaults = Object.freeze({
   priceAutoRefresh: true,
   overlayOpacity: 0.9,
   overlayClickThrough: false,
-  overlayFollowRaid: true,
   overlayHotkeyEnabled: true,
   overlayHotkey: 'Alt+N',
   overlayLockHotkeyEnabled: true,

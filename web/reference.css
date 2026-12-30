@@ -555,7 +555,7 @@ dialog.reference {
   }
 }
 
-/* Keep all four workspaces reachable without hiding the settings button. */
+/* Keep all workspaces reachable without hiding the settings button. */
 #navigation {
   gap: clamp(7px, 1.25vw, 30px);
   white-space: nowrap;
@@ -582,7 +582,7 @@ dialog.reference {
     padding-inline: 18px;
   }
 }
-@media (max-width: 970px) {
+@media (max-width: 1040px) {
   #navigation button svg,
   .brand b {
     display: none;
@@ -591,7 +591,7 @@ dialog.reference {
     padding-inline: 10px;
   }
 }
-@media (max-width: 795px) {
+@media (max-width: 865px) {
   #navigation .badge,
   .brand strong {
     display: none;
@@ -607,7 +607,7 @@ dialog.reference {
     padding-inline: 3px;
   }
 }
-@media (max-width: 485px) {
+@media (max-width: 560px) {
   .nav-full {
     display: none;
   }
@@ -618,7 +618,7 @@ dialog.reference {
     padding-inline: 6px;
   }
 }
-@media (max-width: 350px) {
+@media (max-width: 390px) {
   .brand {
     display: none;
   }

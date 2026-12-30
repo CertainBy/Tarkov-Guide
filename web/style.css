@@ -74,7 +74,7 @@ button {
 button:hover:not(:disabled) {
   color: var(--gold);
 }
-button:active:not(:disabled):not(.marker):not(.hero) {
+button:active:not(:disabled):not(.marker):not(.hero):not(.tree-node) {
   transform: translateY(1px);
 }
 button:focus-visible,
@@ -764,70 +764,6 @@ aside {
   left: 14px;
   right: 14px;
 }
-#quickStart {
-  margin-bottom: 14px;
-  padding: 10px 12px;
-  background: linear-gradient(180deg, #1e282b 0%, var(--surface) 100%);
-  border: 1px solid var(--line-strong);
-  border-left: 3px solid var(--gold);
-  border-radius: 8px;
-  font-size: 14px;
-}
-.quick-head,
-.quick-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-#quickStart button {
-  min-height: 30px;
-  padding: 4px 8px;
-  font-size: 13px;
-  border-radius: 6px;
-}
-#quickStart .segment {
-  margin: 8px 0;
-  background: var(--panel);
-}
-#quickStart .segment button {
-  border: 1px solid transparent;
-}
-#quickStart .active {
-  background: var(--gold-soft);
-  border-color: var(--gold-border);
-  color: var(--gold);
-}
-.quick-head button {
-  color: var(--muted);
-}
-.quick-head button:hover {
-  background: #ffffff0c;
-  color: var(--ink);
-}
-.quick-actions {
-  margin-top: 8px;
-}
-.quick-actions .textlink {
-  padding-inline: 2px;
-}
-.quick-actions button:last-child {
-  padding: 4px 12px;
-  background: var(--gold-soft);
-  border: 1px solid var(--gold-border);
-  color: var(--gold);
-  font-weight: 500;
-}
-.quick-actions button:last-child:hover {
-  background: #f3c65e36;
-  border-color: #b29148;
-  color: var(--gold);
-}
-#quickTip {
-  font-size: 13px;
-  line-height: 1.58;
-  color: var(--ink-soft);
-}
 #panel {
   flex: 1;
   padding: 16px 18px 20px;
@@ -1276,10 +1212,6 @@ aside {
 .floating:hover {
   background: #232e31f2;
   border-color: #5b6d70;
-}
-.send-overlay-btn:hover {
-  border-color: var(--gold-border);
-  color: var(--gold);
 }
 .floating svg:last-child:not(:first-child) {
   color: var(--muted);
@@ -2059,6 +1991,14 @@ dialog.tasks #inside > :not(#taskrows) {
   margin: 5px 0 0 28px;
   font-size: 12px;
 }
+.goal-source {
+  margin: 4px 0 0 28px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.goal-source .textlink {
+  margin: 0 0 0 8px;
+}
 .checked {
   color: var(--mint);
 }
@@ -2240,20 +2180,6 @@ dialog.tasks #inside > :not(#taskrows) {
     grid-template-columns: 32% 68%;
     grid-template-rows: 49px 1fr 56px;
     border-top: 1px solid var(--line);
-  }
-  #quickStart {
-    margin-bottom: 10px;
-    padding: 8px 10px;
-  }
-  #quickStart .segment {
-    margin: 5px 0;
-  }
-  #quickTip {
-    font-size: 12.5px;
-    line-height: 1.5;
-  }
-  .quick-actions {
-    margin-top: 5px;
   }
   .hero {
     padding: 0 10px;

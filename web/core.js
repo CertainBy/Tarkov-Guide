@@ -1,4 +1,5 @@
 import { parseShotDetail } from './shot-coordinates.js'
+import { chapterTemplates, storyGoalEvidence, taskLog } from './story-log.js'
 
 export { parseShotDetail }
 export const mapKeys = {
@@ -155,11 +156,27 @@ export function setProgress(entry, goal, amount) {
   entry.ticks ??= {}
   entry.ticks[goal.id] = quantity(amount, goal.n)
 }
-export const statusOf = (state, id) =>
-  state.manual[id]?.status || (!id.startsWith('manual-') && state.log[id]?.status) || 'idle'
+export function statusOf(state, id) {
+  const entry = state.manual[id]
+  const status = entry?.status || taskLog(state.log, id)?.status
+  if (status) return status
+  // A check is local progress, not a permanent override of future events.
+  if (chapterTemplates.has(id) && Object.values(entry?.ticks || {}).some(n => n > 0)) return 'active'
+  return 'idle'
+}
+export function goalEvidence(state, id, goal) {
+  const marked = state.manual[id]?.status
+  if (marked && marked !== 'active') return
+  return storyGoalEvidence(state.log, id, goal.id)
+}
 export function goalProgress(state, id, goal) {
   const ticks = state.manual[id]?.ticks
   if (ticks && Object.hasOwn(ticks, goal.id)) return quantity(ticks[goal.id], goal.n)
+  // Chapter checklists include optional steps and mutually exclusive choices.
+  if (chapterTemplates.has(id)) {
+    if (state.manual[id]?.status === 'done') return goal.n
+    return goalEvidence(state, id, goal) ? goal.n : 0
+  }
   return statusOf(state, id) === 'done' ? goal.n : 0
 }
 export function resumeLog(state, id) {

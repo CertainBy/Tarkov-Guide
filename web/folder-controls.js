@@ -6,7 +6,7 @@ const states = {
   coordinates: '有坐标文件',
 }
 
-function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancelled, applied }) {
+function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancelled, applied, onBusyChange }) {
   const field = (suffix) => $(prefix + suffix)
   const command = prefix.toLowerCase()
   let busy = false
@@ -69,6 +69,7 @@ function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancel
     if (name === 'save') payload.path = field('Path').value
     busy = true
     controls()
+    onBusyChange?.()
     hint.textContent = name === 'pick' ? pickHint : updating
     try {
       const data = await change(payload)
@@ -90,6 +91,7 @@ function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancel
     } finally {
       busy = false
       controls()
+      onBusyChange?.()
     }
   }
 
@@ -108,12 +110,12 @@ function folderEditor({ $, prefix, sync, change, env, pickHint, updating, cancel
     controls()
   }
 
-  return { action, update, captureDraft, restoreDraft }
+  return { action, update, captureDraft, restoreDraft, get busy() { return busy } }
 }
 
-export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide }) {
+export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkovGuide, onBusyChange }) {
   const editor = folderEditor({
-    $, prefix: 'folder', sync, change: bridge.changeScreenshotFolder, env: 'EFT_SHOTS',
+    $, prefix: 'folder', sync, change: bridge.changeScreenshotFolder, env: 'EFT_SHOTS', onBusyChange,
     pickHint: '请在 Windows 窗口中选择截图文件夹。', updating: '正在更新目录…',
     cancelled: '已取消，原目录保持不变。',
     applied: (name) => name === 'reset' ? '已恢复默认目录。' : '已应用新目录。',
@@ -130,7 +132,7 @@ export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkov
 
   function update(result) {
     const config = result?.shotConfig
-    $('shotFolders').innerHTML = (result?.shotFolders || [])
+    const rows = (result?.shotFolders || [])
       .map(({ path, state }) => {
         const selected = config?.custom === path
         const label = selected ? '已选' : config?.temporary ? '临时' : '默认'
@@ -141,15 +143,22 @@ export function folderControls({ $, btn, icon, esc, sync, bridge = window.tarkov
           '</span><b class="' +
           (state === 'coordinates' ? 'green' : 'muted') +
           '">' +
-          esc(states[state]) +
+          esc(states[state] || '状态未知') +
           '</b></div>'
         )
       })
       .join('')
-    editor.update(config, result ? '暂时无法获取截图目录配置。' : '正在读取本机目录状态…')
+    const hint = result ? '暂时无法获取截图目录配置。' : '正在读取本机目录状态…'
+    const status = $('shotFolders')
+    const content = rows || hint
+    if (status.innerHTML !== content) status.innerHTML = content
+    if ($('folderControls')) editor.update(config, hint)
   }
 
-  return { html, update, action: editor.action }
+  return {
+    html, statusHtml: '<div id="shotFolders" role="status"></div>', update, action: editor.action,
+    get busy() { return editor.busy },
+  }
 }
 
 export function logFolderControls({ $, btn, icon, esc, sync, maps, mapKey, bridge = window.tarkovGuide }) {

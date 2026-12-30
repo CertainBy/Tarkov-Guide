@@ -16,7 +16,6 @@ contextBridge.exposeInMainWorld('tarkovOverlay', Object.freeze({
   focusMain: () => ipcRenderer.invoke('overlay:focus-main'),
   startDrag: (edge) => ipcRenderer.invoke('overlay:drag-start', edge),
   drag: (dx, dy, end) => ipcRenderer.invoke('overlay:drag', dx, dy, end),
-  sizeStep: (step) => ipcRenderer.invoke('overlay:size-step', step),
   detail: (request) => ipcRenderer.invoke('overlay:detail', request),
   onDetailClosed: (listener) => listen('overlay:detail-closed', listener),
   onSnapshot: (listener) => listen('overlay:snapshot', listener),

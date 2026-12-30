@@ -487,14 +487,7 @@ export function createSettingsView({
         '" aria-label="悬浮窗透明度"><output id="settingsOverlayOpacityVal">' +
         ovOpacityPct +
         '%</output></div></div>' +
-        btn(
-          'pref:overlayFollowRaid',
-          '<div><strong>悬浮窗跟随 PvE 战局与截图</strong><small>新战局自动切图并同步截图定位；也可在主窗点「发到小窗」手动推送</small></div>' +
-            icon(desktopPrefs.overlayFollowRaid !== false ? 'square-check' : 'square', 19),
-          'row locate-opt ' + (desktopPrefs.overlayFollowRaid !== false ? 'on' : ''),
-          '',
-          ' aria-pressed="' + (desktopPrefs.overlayFollowRaid !== false) + '"',
-        ) +
+        '<p class="muted">小窗始终跟随主窗口的地图、楼层和位置，可独立平移和缩放。</p>' +
         btn(
           'pref:overlayClickThrough',
           '<div><strong>鼠标穿透</strong><small>开启后鼠标点击直接落回游戏。' +
